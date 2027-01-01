@@ -4,7 +4,10 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: ["**"]
+
+permissions:
+  contents: read
 
 jobs:
   python-checks:
@@ -14,5 +17,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
       - name: Compile Python sources
-        run: python -m compileall -q app.py nova
+        run: python -m compileall -q app.py nova tests
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
