@@ -108,7 +108,7 @@ class IntegrationManager:
                 "https://github.com/login/device/code",
                 data={
                     "client_id": client_id,
-                    "scope": "repo read:user",
+                    "scope": "repo read:user offline_access",
                 },
                 headers={"Accept": "application/json"},
                 timeout=20,
