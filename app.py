@@ -551,6 +551,13 @@ class NovaApp:
             tk.Label(row, text=label, bg=COLORS["panel"], fg=COLORS["text"]).pack(side="left", padx=12, pady=9)
             self._button(row, "Open", lambda u=url: webbrowser.open(u)).pack(side="right", padx=8, pady=5)
 
+    def _approve_app(self, app_name, executable):
+        return messagebox.askyesno(
+            "Approve application launch",
+            f"NEXORA wants to open {app_name}:\\n\\n{executable}\\n\\nAllow this action?",
+            parent=self.root,
+        )
+
     def _send(self):
         if self.busy:
             return
@@ -579,7 +586,7 @@ class NovaApp:
                 answer = run_task(
                     self.client, self.workspace, model, prompt,
                     self._approve_write, status=self._set_status,
-                    images=image_payloads,
+                    images=image_payloads, approve_app=self._approve_app,
                 )
             except (OllamaError, ProviderError, AgentError) as exc:
                 answer = f"Error: {exc}"
