@@ -127,7 +127,25 @@ class MultiProviderClient:
         model = str(model)
         if model.startswith("groq:"):
             return self._groq_chat(messages, model, on_token, json_mode)
-        return self.local.chat(messages, model=model, on_token=on_token, json_mode=json_mode)
+        # Ollama expects image bytes in a separate base64 array.
+        local_messages = []
+        for message in messages:
+            item = dict(message)
+            content = item.get("content")
+            if isinstance(content, list):
+                text_parts, image_data = [], []
+                for part in content:
+                    if part.get("type") == "text":
+                        text_parts.append(part.get("text", ""))
+                    elif part.get("type") == "image_url":
+                        url = part.get("image_url", {}).get("url", "")
+                        if ";base64," in url:
+                            image_data.append(url.split(";base64,", 1)[1])
+                item["content"] = "\\n".join(text_parts)
+                if image_data:
+                    item["images"] = image_data
+            local_messages.append(item)
+        return self.local.chat(local_messages, model=model, on_token=on_token, json_mode=json_mode)
 
     def _groq_chat(self, messages, model, on_token=None, json_mode=False):
         api_key = self._groq_key()

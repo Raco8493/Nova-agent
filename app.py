@@ -1,3 +1,6 @@
+import base64
+import mimetypes
+import json
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -10,11 +13,11 @@ from nova.agent import run_task, AgentError
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
-    "app": "#18181B", "sidebar": "#111113", "panel": "#202024",
-    "panel_alt": "#27272A", "input": "#222226", "border": "#34343A",
-    "text": "#F4F4F5", "muted": "#A1A1AA", "accent": "#6366F1",
-    "accent_hover": "#5558E8", "user_bubble": "#292B3A",
-    "nova_bubble": "#222226", "green": "#22C55E", "red": "#EF4444",
+    "app": "#080D1C", "sidebar": "#0D1530", "panel": "#101B35",
+    "panel_alt": "#18254A", "input": "#0B1530", "border": "#26365F",
+    "text": "#F4F4F5", "muted": "#A1A1AA", "accent": "#7654FF",
+    "accent_hover": "#6342EB", "user_bubble": "#17264B",
+    "nova_bubble": "#0B1530", "green": "#22C55E", "red": "#EF4444",
     "yellow": "#EAB308",
 }
 
@@ -22,13 +25,21 @@ COLORS = {
 class NovaApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("NOVA Agent")
+        self.root.title("NEXORA — AI Desktop Assistant")
         self.root.geometry("1180x780")
         self.root.minsize(820, 580)
         self.root.configure(bg=COLORS["app"])
         self.client = MultiProviderClient()
         self.model = tk.StringVar(value=DEFAULT_MODEL)
-        self.workspace = Workspace(Path.home() / "NOVA-Workspace")
+        self.attachments = []
+        self.settings_path = Path.home() / ".nexora" / "settings.json"
+        saved_settings = {}
+        try:
+            saved_settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        workspace_root = saved_settings.get("workspace", str(Path.home() / "NEXORA-Workspace"))
+        self.workspace = Workspace(Path(workspace_root))
         self.busy = False
         self._model_names = []
         self._configure_styles()
@@ -91,11 +102,11 @@ class NovaApp:
         brand_text = tk.Frame(brand, bg=COLORS["sidebar"])
         brand_text.pack(side="left")
         tk.Label(
-            brand_text, text="NOVA Agent", bg=COLORS["sidebar"],
+            brand_text, text="NEXORA", bg=COLORS["sidebar"],
             fg=COLORS["text"], font=("Segoe UI", 15, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            brand_text, text="LOCAL CODING ASSISTANT", bg=COLORS["sidebar"],
+            brand_text, text="AI DESKTOP ASSISTANT", bg=COLORS["sidebar"],
             fg=COLORS["muted"], font=("Segoe UI", 7, "bold"),
         ).pack(anchor="w", pady=(2, 0))
 
@@ -103,6 +114,9 @@ class NovaApp:
         self._button(self.sidebar, "＋  Choose workspace", self._choose_workspace).pack(
             fill="x", padx=14, pady=(7, 8)
         )
+        self._button(self.sidebar, "⚙  Settings", self._open_settings).pack(fill="x", padx=14, pady=3)
+        self._button(self.sidebar, "↗  Integrations", self._open_integrations).pack(fill="x", padx=14, pady=3)
+        self._button(self.sidebar, "＋  Attach image", self._attach_image).pack(fill="x", padx=14, pady=3)
         self.workspace_label = tk.Label(
             self.sidebar, text=self._short_path(self.workspace.root),
             bg=COLORS["sidebar"], fg=COLORS["muted"],
@@ -170,7 +184,7 @@ class NovaApp:
             font=("Segoe UI", 7, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            safety, text="NOVA asks for your approval before writing or changing files.",
+            safety, text="NEXORA asks for your approval before writing or changing files.",
             bg=COLORS["sidebar"], fg=COLORS["muted"], font=("Segoe UI", 8),
             wraplength=225, justify="left",
         ).pack(anchor="w", pady=(5, 0))
@@ -185,11 +199,11 @@ class NovaApp:
         title_area = tk.Frame(header, bg=COLORS["app"])
         title_area.pack(side="left")
         tk.Label(
-            title_area, text="NOVA", bg=COLORS["app"], fg=COLORS["text"],
+            title_area, text="NEXORA", bg=COLORS["app"], fg=COLORS["text"],
             font=("Segoe UI", 17, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            title_area, text="Your local AI coding workspace",
+            title_area, text="Your AI desktop workspace",
             bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(2, 0))
         self.status = tk.Label(
@@ -237,30 +251,30 @@ class NovaApp:
             relief="flat", bd=0, padx=14, pady=12, font=("Segoe UI", 10),
         )
         self.input.grid(row=0, column=0, sticky="nsew", padx=(2, 0), pady=2)
-        self.input.insert("1.0", "Message NOVA…")
+        self.input.insert("1.0", "Message NEXORA…")
         self.input.configure(fg=COLORS["muted"])
         self.input.bind("<FocusIn>", self._clear_placeholder)
         self.input.bind("<Return>", self._enter_to_send)
         self.input.bind("<Shift-Return>", self._newline)
         self.input.bind("<Control-Return>", self._send_event)
         self.send_button = self._button(
-            composer, "Run task  ➤", self._send, primary=True,
+            composer, "Send  ➤", self._send, primary=True,
         )
         self.send_button.grid(row=0, column=1, padx=9, pady=9, sticky="se")
         tk.Label(
             composer_outer,
-            text="Enter to send  ·  Shift+Enter for a new line  ·  Runs locally through Ollama",
+            text="Enter to send  ·  Shift+Enter for a new line  ·  Groq cloud or Ollama local",
             bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 8),
         ).grid(row=1, column=0, sticky="w", pady=(7, 0))
 
         self._append(
-            "NOVA",
+            "NEXORA",
             "Ready. Describe a coding task and I can inspect your workspace and propose file changes.",
             "nova",
         )
         self._append(
             "Safety",
-            "NOVA can list and read workspace files. Every file write requires your approval. Terminal and administrator access are not enabled.",
+            "NEXORA can list and read workspace files. Every file write requires your approval. Terminal and administrator access are not enabled.",
             "system",
         )
 
@@ -292,7 +306,7 @@ class NovaApp:
         self.chat_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _clear_placeholder(self, _event=None):
-        if self.input.get("1.0", "end-1c") == "Message NOVA…":
+        if self.input.get("1.0", "end-1c") == "Message NEXORA…":
             self.input.delete("1.0", "end")
             self.input.configure(fg=COLORS["text"])
 
@@ -332,7 +346,7 @@ class NovaApp:
         label_color = COLORS["accent"] if is_user else (
             COLORS["yellow"] if is_system else COLORS["text"]
         )
-        display_name = "YOU" if is_user else ("NOTICE" if is_system else "✦  NOVA")
+        display_name = "YOU" if is_user else ("NOTICE" if is_system else "✦  NEXORA")
         tk.Label(
             heading, text=display_name, bg=bubble_bg, fg=label_color,
             font=("Segoe UI", 8, "bold"),
@@ -360,7 +374,7 @@ class NovaApp:
             rmargin=10, spacing1=4, spacing3=4,
         )
         widget.tag_configure(
-            "inline_code", background="#34343A",
+            "inline_code", background="#26365F",
             foreground="#C4B5FD", font=("Consolas", 9),
         )
         in_code = False
@@ -390,7 +404,7 @@ class NovaApp:
             self.workspace.set_root(folder)
             self.workspace_label.configure(text=self._short_path(self.workspace.root))
             self._refresh_workspace_files()
-            self._append("NOVA", f"Workspace set to {self.workspace.root}", "nova")
+            self._append("NEXORA", f"Workspace set to {self.workspace.root}", "nova")
 
     def _refresh_workspace_files(self):
         try:
@@ -473,7 +487,7 @@ class NovaApp:
                 suffix = "\n… (preview truncated)" if len(content) > 5000 else ""
                 answer["approved"] = messagebox.askyesno(
                     "Approve file change",
-                    f"NOVA wants to write this file inside the selected workspace:\n\n{path}\n\n"
+                    f"NEXORA wants to write this file inside the selected workspace:\n\n{path}\n\n"
                     f"Preview (up to 5,000 characters):\n\n{preview}{suffix}\n\nApply this change?",
                     parent=self.root,
                 )
@@ -487,17 +501,85 @@ class NovaApp:
     def _set_status(self, text):
         self.root.after(0, lambda: self.status.configure(text=text))
 
+
+    def _attach_image(self):
+        paths = filedialog.askopenfilenames(
+            title="Attach images",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp *.bmp")],
+        )
+        for path in paths:
+            if path not in self.attachments and len(self.attachments) < 4:
+                self.attachments.append(path)
+        if self.attachments:
+            self._append("Attachments", "\n".join(Path(p).name for p in self.attachments), "system")
+
+    def _open_settings(self):
+        win = tk.Toplevel(self.root)
+        win.title("NEXORA Settings")
+        win.configure(bg=COLORS["app"])
+        win.geometry("480x300")
+        tk.Label(win, text="Settings", bg=COLORS["app"], fg=COLORS["text"],
+                 font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=22, pady=18)
+        var = tk.StringVar(value=str(self.workspace.root))
+        tk.Label(win, text="Workspace folder", bg=COLORS["app"], fg=COLORS["muted"]).pack(anchor="w", padx=22)
+        tk.Entry(win, textvariable=var, bg=COLORS["input"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=22, pady=8, ipady=8)
+        def save():
+            folder = Path(var.get()).expanduser()
+            self.workspace.set_root(folder)
+            self.workspace_label.configure(text=self._short_path(folder))
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(json.dumps({"workspace": str(folder)}, indent=2), encoding="utf-8")
+            self._refresh_workspace_files()
+            win.destroy()
+        self._button(win, "Save settings", save, primary=True).pack(anchor="e", padx=22, pady=18)
+
+    def _open_integrations(self):
+        import webbrowser
+        win = tk.Toplevel(self.root)
+        win.title("NEXORA Integrations")
+        win.configure(bg=COLORS["app"])
+        win.geometry("460x340")
+        tk.Label(win, text="Integrations", bg=COLORS["app"], fg=COLORS["text"],
+                 font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=22, pady=18)
+        tk.Label(win, text="Open official service pages. Account/API authorization is not configured yet.",
+                 bg=COLORS["app"], fg=COLORS["muted"], wraplength=410).pack(anchor="w", padx=22, pady=(0, 12))
+        for label, url in [("GitHub", "https://github.com/login"), ("Gmail", "https://mail.google.com/"),
+                           ("Blender", "https://www.blender.org/"), ("Roblox Studio", "https://create.roblox.com/")]:
+            row = tk.Frame(win, bg=COLORS["panel"])
+            row.pack(fill="x", padx=22, pady=4)
+            tk.Label(row, text=label, bg=COLORS["panel"], fg=COLORS["text"]).pack(side="left", padx=12, pady=9)
+            self._button(row, "Open", lambda u=url: webbrowser.open(u)).pack(side="right", padx=8, pady=5)
+
+    def _approve_app(self, app_name, executable):
+        event = threading.Event()
+        answer = {"approved": False}
+        def ask():
+            try:
+                answer["approved"] = messagebox.askyesno(
+                    "Approve application launch",
+                    f"NEXORA wants to open {app_name}:\n\n{executable}\n\nAllow this action?",
+                    parent=self.root,
+                )
+            finally:
+                event.set()
+        self.root.after(0, ask)
+        event.wait()
+        return answer["approved"]
+
     def _send(self):
         if self.busy:
             return
         prompt = self.input.get("1.0", "end").strip()
-        if not prompt or prompt == "Message NOVA…":
-            return
+        if not prompt or prompt == "Message NEXORA…":
+            if not self.attachments:
+                return
+            prompt = "Please analyze the attached image(s) and describe what you can see."
         model = self.model.get().strip() or DEFAULT_MODEL
         self.input.delete("1.0", "end")
         self.input.configure(fg=COLORS["text"])
         self._append("You", prompt, "user")
-        self._append("NOVA", "Starting task…", "nova")
+        self._append("NEXORA", "Starting task…", "nova")
         self.busy = True
         self.send_button.configure(state="disabled", text="Working…")
         self.refresh_button.configure(state="disabled")
@@ -505,9 +587,15 @@ class NovaApp:
 
         def task():
             try:
+                image_payloads = []
+                for image_path in self.attachments:
+                    raw = Path(image_path).read_bytes()
+                    mime = mimetypes.guess_type(image_path)[0] or "image/png"
+                    image_payloads.append({"mime": mime, "data": base64.b64encode(raw).decode("ascii")})
                 answer = run_task(
                     self.client, self.workspace, model, prompt,
                     self._approve_write, status=self._set_status,
+                    images=image_payloads, approve_app=self._approve_app,
                 )
             except (OllamaError, ProviderError, AgentError) as exc:
                 answer = f"Error: {exc}"
@@ -515,10 +603,11 @@ class NovaApp:
                 answer = f"Unexpected error: {exc}"
 
             def finish():
-                self._append("NOVA", answer, "nova")
+                self._append("NEXORA", answer, "nova")
                 self.status.configure(text="Ready")
                 self.busy = False
-                self.send_button.configure(state="normal", text="Run task  ➤")
+                self.attachments.clear()
+                self.send_button.configure(state="normal", text="Send  ➤")
                 self.refresh_button.configure(state="normal")
             self.root.after(0, finish)
 

@@ -1,4 +1,4 @@
-name: Build NOVA for Windows
+name: Build NEXORA for Windows
 
 on:
   push:
@@ -16,10 +16,10 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements.txt pyinstaller
       - name: Build desktop executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --collect-all keyring --name NOVA app.py
-      - name: Upload NOVA executable
+        run: pyinstaller --noconfirm --clean --onefile --windowed --collect-all keyring --name NEXORA app.py
+      - name: Upload NEXORA executable
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Windows
-          path: dist/NOVA.exe
+          name: NEXORA-Windows
+          path: dist/NEXORA.exe
           if-no-files-found: error
