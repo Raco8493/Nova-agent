@@ -309,10 +309,13 @@ def install_provider_controls(app):
                 dot.configure(fg="#A1A1AA")
                 set_status("Saved key removed.", "#EAB308")
                 app._refresh_models()
-            except keyring.errors.PasswordDeleteError if keyring else ProviderError:
-                set_status("No saved key was found.", "#EAB308")
             except Exception as exc:
-                set_status(f"Could not clear key: {exc}", "#EF4444")
+                if keyring is not None and isinstance(
+                    exc, getattr(keyring.errors, "PasswordDeleteError", ())
+                ):
+                    set_status("No saved key was found.", "#EAB308")
+                else:
+                    set_status(f"Could not clear key: {exc}", "#EF4444")
 
         save_button.configure(command=save)
         clear_button.configure(command=clear)
