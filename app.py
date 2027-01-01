@@ -658,7 +658,7 @@ class NovaApp:
                             log("Task finished.")
                             break
                         executed = []
-                        for raw_action in actions[:2]:
+                        for raw_action in actions[:1]:
                             if self._computer_stop_event.is_set():
                                 break
                             action = validate_action(raw_action, screen["width"], screen["height"])
