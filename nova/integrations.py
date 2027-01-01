@@ -246,7 +246,11 @@ class IntegrationManager:
 
     def github_target_repo(self):
         repo = str(self.get_setting("github_target_repo", "")).strip()
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        parts = repo.split("/")
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+            or any(part in (".", "..") for part in parts)
+        ):
             raise IntegrationError("Set a valid target repository (owner/repository) in Integrations first.")
         return repo
 
