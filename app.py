@@ -424,7 +424,7 @@ class NovaApp:
         def task():
             try:
                 models = self.client.list_models()
-                message = "Connected to Ollama"
+                message = "AI providers ready"
                 connected = True
                 names = models or [DEFAULT_MODEL]
                 error = None
