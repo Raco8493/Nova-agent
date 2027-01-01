@@ -13,11 +13,11 @@ from nova.agent import run_task, AgentError
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
-    "app": "#18181B", "sidebar": "#111113", "panel": "#202024",
-    "panel_alt": "#27272A", "input": "#222226", "border": "#34343A",
-    "text": "#F4F4F5", "muted": "#A1A1AA", "accent": "#6366F1",
-    "accent_hover": "#5558E8", "user_bubble": "#292B3A",
-    "nova_bubble": "#222226", "green": "#22C55E", "red": "#EF4444",
+    "app": "#080D1C", "sidebar": "#0D1530", "panel": "#101B35",
+    "panel_alt": "#18254A", "input": "#0B1530", "border": "#26365F",
+    "text": "#F4F4F5", "muted": "#A1A1AA", "accent": "#7654FF",
+    "accent_hover": "#6342EB", "user_bubble": "#17264B",
+    "nova_bubble": "#0B1530", "green": "#22C55E", "red": "#EF4444",
     "yellow": "#EAB308",
 }
 
@@ -374,7 +374,7 @@ class NovaApp:
             rmargin=10, spacing1=4, spacing3=4,
         )
         widget.tag_configure(
-            "inline_code", background="#34343A",
+            "inline_code", background="#26365F",
             foreground="#C4B5FD", font=("Consolas", 9),
         )
         in_code = False
