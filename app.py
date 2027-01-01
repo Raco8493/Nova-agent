@@ -552,11 +552,20 @@ class NovaApp:
             self._button(row, "Open", lambda u=url: webbrowser.open(u)).pack(side="right", padx=8, pady=5)
 
     def _approve_app(self, app_name, executable):
-        return messagebox.askyesno(
-            "Approve application launch",
-            f"NEXORA wants to open {app_name}:\\n\\n{executable}\\n\\nAllow this action?",
-            parent=self.root,
-        )
+        event = threading.Event()
+        answer = {"approved": False}
+        def ask():
+            try:
+                answer["approved"] = messagebox.askyesno(
+                    "Approve application launch",
+                    f"NEXORA wants to open {app_name}:\\n\\n{executable}\\n\\nAllow this action?",
+                    parent=self.root,
+                )
+            finally:
+                event.set()
+        self.root.after(0, ask)
+        event.wait()
+        return answer["approved"]
 
     def _send(self):
         if self.busy:
