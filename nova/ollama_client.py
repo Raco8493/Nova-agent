@@ -20,10 +20,12 @@ class OllamaClient:
         except requests.RequestException as exc:
             raise OllamaError("Cannot connect to Ollama. Is Ollama running?") from exc
 
-    def chat(self, messages, model="qwen2.5-coder:1.5b", on_token=None):
+    def chat(self, messages, model="qwen2.5-coder:1.5b", on_token=None, json_mode=False):
         payload = {"model": model, "messages": messages, "stream": True,
                    "options": {"temperature": 0.2, "top_p": 0.8,
                                "num_ctx": 4096, "num_predict": 512}}
+        if json_mode:
+            payload["format"] = "json"
         try:
             with requests.post(f"{self.base_url}/api/chat", json=payload,
                                stream=True, timeout=self.timeout) as response:
