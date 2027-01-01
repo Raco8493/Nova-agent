@@ -441,11 +441,13 @@ class NovaApp:
                 self._set_connection(connected, message)
                 self.refresh_button.configure(state="normal")
                 if error:
-                    self._append("Ollama", error, "system")
+                    self._append("AI providers", error, "system")
                 elif models:
                     self._set_status(f"{len(models)} model(s) available")
+                    for provider_error in getattr(self.client, "last_provider_errors", []):
+                        self._append("Provider notice", provider_error, "system")
                 else:
-                    self._set_status("Ollama connected · no models installed")
+                    self._set_status("No models available · check provider keys")
             self.root.after(0, finish)
 
         threading.Thread(target=task, daemon=True).start()
