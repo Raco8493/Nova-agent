@@ -24,8 +24,11 @@ MAX_TEXT_LENGTH = 600
 ALLOWED_KEYS = {
     "enter", "esc", "tab", "space", "backspace", "delete",
     "up", "down", "left", "right", "home", "end",
-    "pageup", "pagedown", "ctrl+l", "ctrl+t", "ctrl+w",
-    "ctrl+tab", "ctrl+shift+tab", "alt+tab",
+    "pageup", "pagedown", "f5", "f6",
+    "ctrl+l", "ctrl+t", "ctrl+w", "ctrl+a", "ctrl+f",
+    "ctrl+s", "ctrl+o", "ctrl+z", "ctrl+y",
+    "ctrl+tab", "ctrl+shift+tab", "alt+tab", "alt+left",
+    "alt+right", "win+e", "win+d",
 }
 
 
@@ -92,11 +95,24 @@ def validate_action(action, screen_width, screen_height):
     kind = action.get("type")
     if kind == "click":
         x, y = action.get("x"), action.get("y")
-        if not isinstance(x, int) or not isinstance(y, int):
+        if type(x) is not int or type(y) is not int:
             raise ComputerUseError("Click coordinates must be whole numbers.")
         if not (0 <= x < screen_width and 0 <= y < screen_height):
             raise ComputerUseError("Click is outside the visible screen.")
-        return {"type": "click", "x": x, "y": y}
+        button = action.get("button", "left")
+        clicks = action.get("clicks", 1)
+        if button not in ("left", "right"):
+            raise ComputerUseError("Only left-click and right-click are available.")
+        if type(clicks) is not int or clicks not in (1, 2):
+            raise ComputerUseError("Click count must be one or two.")
+        if button == "right" and clicks != 1:
+            raise ComputerUseError("Right-click can only be performed once.")
+        result = {"type": "click", "x": x, "y": y}
+        if button != "left":
+            result["button"] = button
+        if clicks != 1:
+            result["clicks"] = clicks
+        return result
     if kind == "type":
         value = action.get("text")
         if not isinstance(value, str) or not value or len(value) > MAX_TEXT_LENGTH:
@@ -145,7 +161,15 @@ def scale_to_screen(action, screen):
 def action_description(action):
     kind = action["type"]
     if kind == "click":
-        return f"Click at screen position ({action['x']}, {action['y']})"
+        button = action.get("button", "left")
+        clicks = action.get("clicks", 1)
+        if button == "right":
+            verb = "Right-click"
+        elif clicks == 2:
+            verb = "Double-click"
+        else:
+            verb = "Click"
+        return f"{verb} at screen position ({action['x']}, {action['y']})"
     if kind == "type":
         preview = action["text"].replace("\n", " ")[:100]
         return f"Type text: {preview!r}"
@@ -164,7 +188,11 @@ def perform_action(action, stop_event=None):
     gui = _desktop()
     try:
         if action["type"] == "click":
-            gui.click(action["x"], action["y"])
+            gui.click(
+                action["x"], action["y"],
+                clicks=action.get("clicks", 1),
+                button=action.get("button", "left"),
+            )
         elif action["type"] == "type":
             gui.write(action["text"], interval=0.015)
         elif action["type"] == "press":
@@ -199,9 +227,11 @@ def build_messages(task, screen):
                 "You receive a screenshot and a user's task. Return ONLY one JSON object "
                 "with keys message, done, actions. Example: "
                 '{"message":"I can see the browser","done":false,"actions":[{"type":"click","x":500,"y":300}]} . '
-                "Allowed actions: click with integer x,y; type with text up to 600 chars; "
-                "press with one of enter, esc, tab, space, backspace, delete, up, down, left, right, "
-                "home, end, pageup, pagedown, ctrl+l, ctrl+t, ctrl+w, ctrl+tab, ctrl+shift+tab, alt+tab; "
+                "Allowed actions: click with integer x,y and optional button=left/right and clicks=1/2; "
+                "type with text up to 600 chars; press with one of enter, esc, tab, space, backspace, "
+                "delete, up, down, left, right, home, end, pageup, pagedown, f5, f6, ctrl+l, ctrl+t, "
+                "ctrl+w, ctrl+a, ctrl+f, ctrl+s, ctrl+o, ctrl+z, ctrl+y, ctrl+tab, ctrl+shift+tab, "
+                "alt+tab, alt+left, alt+right, win+e, win+d; "
                 "scroll with amount -5..5 and optional x,y; wait with seconds 0..3; finish. "
                 "Use the screenshot dimensions stated in the user message. Coordinates refer to the "
                 "original screen pixels. Do not invent screen content. Never request or type passwords, "
