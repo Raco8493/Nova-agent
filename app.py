@@ -390,8 +390,14 @@ class NovaApp:
                 font=("Segoe UI", 8, "bold"),
             ).pack(side="left")
 
+        self.root.update_idletasks()
         canvas_width = max(420, self.chat_canvas.winfo_width())
         text_width = max(44, min(90, int((canvas_width - 190) / 8.2)))
+        message_text = str(text)
+        visual_lines = sum(
+            max(1, (len(line) + text_width - 1) // text_width)
+            for line in (message_text.splitlines() or [""])
+        )
         body = tk.Text(
             bubble, wrap="word",
             bg=bubble_bg,
@@ -400,10 +406,10 @@ class NovaApp:
             padx=13 if is_user else 0,
             pady=9 if is_user else 1,
             font=("Segoe UI", 10), cursor="arrow",
-            height=max(1, min(22, str(text).count("\n") + 1)),
+            height=max(1, min(22, visual_lines)),
             width=text_width, state="normal",
         )
-        self._insert_formatted_text(body, str(text))
+        self._insert_formatted_text(body, message_text)
         body.configure(state="disabled")
         body.pack(fill="x", padx=0, pady=(0, 0))
         body.bind("<MouseWheel>", self._on_mousewheel)
