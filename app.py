@@ -11,7 +11,7 @@ from nova.multi_provider import MultiProviderClient, ProviderError, install_prov
 from nova.workspace import Workspace
 from nova.agent import run_task, AgentError
 from nova.integrations import IntegrationManager, IntegrationError
-from nova.computer_use import (ComputerUseError, capture_screen, build_messages, parse_plan, validate_action, action_description, perform_action)
+from nova.computer_use import (ComputerUseError, capture_screen, build_messages, parse_plan, validate_action, scale_to_screen, action_description, perform_action)
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
@@ -662,6 +662,7 @@ class NovaApp:
                             if self._computer_stop_event.is_set():
                                 break
                             action = validate_action(raw_action, screen["width"], screen["height"])
+                            action = scale_to_screen(action, screen)
                             if action["type"] == "finish":
                                 log("Task finished.")
                                 self._computer_stop_event.set()
@@ -690,7 +691,7 @@ class NovaApp:
                             start_button.configure(state="normal", text="Start task")
                             stop_button.configure(state="disabled")
                     self.root.after(0, reset)
-                    self.status.configure(text="Ready")
+                    self.root.after(0, lambda: self.status.configure(text="Ready"))
             threading.Thread(target=worker, daemon=True).start()
         start_button = self._button(buttons, "Start task", start, primary=True)
         start_button.pack(side="left")
