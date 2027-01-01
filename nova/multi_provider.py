@@ -184,7 +184,6 @@ def _toggle_key_field(app, panel, button):
             return "break"
         hint.configure(text="Key saved. Loading Gemini models…", fg="#22C55E")
         field.configure(state="disabled")
-        button.configure(state="disabled")
         app._refresh_models()
         return "break"
 
