@@ -11,6 +11,7 @@ A local-first Windows AI desktop assistant powered by Ollama, with optional clou
 - GitHub device sign-in and approved file uploads to a configured repository.
 - Gmail desktop OAuth and email sending with a confirmation prompt.
 - Detect, locate and launch Blender and Roblox Studio, including opening supported project files.
+- Visible Computer Use mode with screenshot understanding and per-action approval.
 - Windows executable builds through GitHub Actions.
 
 ## Requirements
@@ -25,8 +26,13 @@ A local-first Windows AI desktop assistant powered by Ollama, with optional clou
 4. Run `powershell -ExecutionPolicy Bypass -File .\\scripts\\setup.ps1`.
 5. Start the app with `python .\\app.py`.
 
+## Computer Use
+Open **Computer Use** in the sidebar, describe a desktop task, and choose an image-capable vision model such as `qwen2.5vl:3b` (install it with `ollama pull qwen2.5vl:3b`). NEXORA captures the visible screen for that task, proposes a small number of basic UI actions, and asks for approval before every click, keystroke, scroll, or text entry. You can stop at any time; moving the mouse to the top-left corner triggers PyAutoGUI's emergency stop.
+
+Computer Use is deliberately limited: no terminal or shell, no arbitrary commands, no administrator prompts, no hidden/background control, and no automated password, payment, banking, recovery-code, security-setting, or account-deletion workflows. Do not use it on pages containing passwords or financial details. Screen images are sent to the selected model for analysis.
+
 ## Connect GitHub
-1. Create a GitHub OAuth App in your GitHub developer settings.
+1. Create a GitHub OAuth App in your GitHub developer settings. NEXORA must have its own OAuth Client ID; ChatGPT's GitHub connection is isolated and its access token cannot be copied into another app.
 2. Enable **Device Flow** for the OAuth App.
 3. Copy its Client ID into NEXORA → Integrations → GitHub.
 4. Set a target repository using `owner/repository`.

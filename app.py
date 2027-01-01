@@ -11,6 +11,7 @@ from nova.multi_provider import MultiProviderClient, ProviderError, install_prov
 from nova.workspace import Workspace
 from nova.agent import run_task, AgentError
 from nova.integrations import IntegrationManager, IntegrationError
+from nova.computer_use import (ComputerUseError, capture_screen, build_messages, parse_plan, validate_action, scale_to_screen, action_description, perform_action)
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
@@ -118,6 +119,7 @@ class NovaApp:
         )
         self._button(self.sidebar, "⚙  Settings", self._open_settings).pack(fill="x", padx=14, pady=3)
         self._button(self.sidebar, "↗  Integrations", self._open_integrations).pack(fill="x", padx=14, pady=3)
+        self._button(self.sidebar, "▣  Computer Use", self._open_computer_use, primary=True).pack(fill="x", padx=14, pady=3)
         self._button(self.sidebar, "＋  Attach image", self._attach_image).pack(fill="x", padx=14, pady=3)
         self.workspace_label = tk.Label(
             self.sidebar, text=self._short_path(self.workspace.root),
@@ -536,6 +538,168 @@ class NovaApp:
             win.destroy()
         self._button(win, "Save settings", save, primary=True).pack(anchor="e", padx=22, pady=18)
 
+    def _approve_computer_action(self, description):
+        event = threading.Event()
+        answer = {"approved": False}
+        def ask():
+            try:
+                answer["approved"] = messagebox.askyesno(
+                    "Approve Computer Use action",
+                    description + "\n\nAllow NEXORA to perform this action on the visible desktop?",
+                    parent=self.root,
+                )
+            finally:
+                event.set()
+        self.root.after(0, ask)
+        while not event.wait(0.1):
+            if getattr(self, "_computer_stop_event", None) and self._computer_stop_event.is_set():
+                return False
+        return answer["approved"]
+
+    def _open_computer_use(self):
+        win = tk.Toplevel(self.root)
+        win.title("NEXORA · Computer Use")
+        win.configure(bg=COLORS["app"])
+        win.geometry("620x600")
+        win.minsize(540, 500)
+        win.transient(self.root)
+        tk.Label(win, text="Computer Use", bg=COLORS["app"], fg=COLORS["text"],
+                 font=("Segoe UI", 21, "bold")).pack(anchor="w", padx=22, pady=(20, 4))
+        tk.Label(win, text="NEXORA can inspect your screen and propose clicks, typing, scrolling and navigation.",
+                 bg=COLORS["app"], fg=COLORS["muted"], wraplength=560,
+                 justify="left").pack(anchor="w", padx=22, pady=(0, 12))
+        notice = tk.Frame(win, bg=COLORS["panel"], highlightthickness=1,
+                          highlightbackground=COLORS["border"])
+        notice.pack(fill="x", padx=20, pady=(0, 12))
+        tk.Label(notice, text="VISIBLE CONTROL · YOU APPROVE EVERY ACTION",
+                 bg=COLORS["panel"], fg=COLORS["green"],
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
+        tk.Label(notice, text="Do not use on password, payment, banking, recovery-code, or security-prompt screens. No shell, admin, hidden control, or background access is available. Move the mouse to the top-left corner for PyAutoGUI's emergency stop.",
+                 bg=COLORS["panel"], fg=COLORS["muted"], wraplength=540,
+                 justify="left", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(0, 10))
+        tk.Label(win, text="What should NEXORA do?", bg=COLORS["app"],
+                 fg=COLORS["text"]).pack(anchor="w", padx=22)
+        task_entry = tk.Entry(win, bg=COLORS["input"], fg=COLORS["text"],
+                              insertbackground=COLORS["text"], relief="flat")
+        task_entry.pack(fill="x", padx=22, pady=(5, 12), ipady=9)
+        task_entry.insert(0, "Open the website and find the settings page")
+        tk.Label(win, text="Vision model (must support images)", bg=COLORS["app"],
+                 fg=COLORS["text"]).pack(anchor="w", padx=22)
+        model_var = tk.StringVar(value="qwen2.5vl:3b")
+        model_entry = tk.Entry(win, textvariable=model_var, bg=COLORS["input"],
+                               fg=COLORS["text"], insertbackground=COLORS["text"],
+                               relief="flat")
+        model_entry.pack(fill="x", padx=22, pady=(5, 12), ipady=8)
+        tk.Label(win, text="Install the model first with Ollama: ollama pull qwen2.5vl:3b",
+                 bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 8)).pack(anchor="w", padx=22)
+        output = tk.Text(win, height=10, bg=COLORS["input"], fg=COLORS["muted"],
+                         relief="flat", wrap="word", state="disabled")
+        output.pack(fill="both", expand=True, padx=22, pady=12)
+        buttons = tk.Frame(win, bg=COLORS["app"])
+        buttons.pack(fill="x", padx=22, pady=(0, 18))
+        state = {"running": False}
+        def log(message):
+            def write():
+                output.configure(state="normal")
+                output.insert("end", message + "\n")
+                output.see("end")
+                output.configure(state="disabled")
+            if win.winfo_exists():
+                self.root.after(0, write)
+        def stop():
+            event = getattr(self, "_computer_stop_event", None)
+            if event:
+                event.set()
+            log("Stop requested. No further actions will be started.")
+        def start():
+            if state["running"]:
+                return
+            task = task_entry.get().strip()
+            vision_model = model_var.get().strip()
+            if not task:
+                messagebox.showinfo("Computer Use", "Describe the task first.", parent=win)
+                return
+            if not vision_model:
+                messagebox.showinfo("Computer Use", "Enter an image-capable vision model.", parent=win)
+                return
+            if not messagebox.askyesno(
+                "Start Computer Use",
+                "NEXORA will capture the current screen and send it to the selected AI model for analysis. Continue?",
+                parent=win,
+            ):
+                return
+            state["running"] = True
+            self._computer_stop_event = threading.Event()
+            start_button.configure(state="disabled", text="Running…")
+            stop_button.configure(state="normal")
+            log("Computer Use started. Screen capture is active only for this task.")
+            def worker():
+                messages = None
+                try:
+                    for round_no in range(8):
+                        if self._computer_stop_event.is_set():
+                            break
+                        screen = capture_screen()
+                        if messages is None:
+                            messages = build_messages(task, screen)
+                        else:
+                            messages.append({
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": f"Updated screen, dimensions {screen['width']} x {screen['height']}. Continue the task. Propose only the next safe action."},
+                                    {"type": "image_url", "image_url": {"url": "data:" + screen["mime"] + ";base64," + screen["data"]}},
+                                ],
+                            })
+                        raw = self.client.chat(messages, model=vision_model, json_mode=True)
+                        plan = parse_plan(raw)
+                        log(plan["message"] or f"Analyzed screen (step {round_no + 1}/8).")
+                        actions = plan["actions"]
+                        if plan["done"] or not actions:
+                            log("Task finished.")
+                            break
+                        executed = []
+                        for raw_action in actions[:1]:
+                            if self._computer_stop_event.is_set():
+                                break
+                            action = validate_action(raw_action, screen["width"], screen["height"])
+                            action = scale_to_screen(action, screen)
+                            if action["type"] == "finish":
+                                log("Task finished.")
+                                self._computer_stop_event.set()
+                                break
+                            description = action_description(action)
+                            if not self._approve_computer_action(description):
+                                log("Action declined or stopped. No further action was performed.")
+                                self._computer_stop_event.set()
+                                break
+                            perform_action(action, self._computer_stop_event)
+                            executed.append(action)
+                            log("Approved and performed: " + description)
+                        messages.append({"role": "assistant", "content": raw})
+                        if executed:
+                            messages.append({"role": "user", "content": "The approved actions were performed. Inspect the next screenshot before deciding what to do next."})
+                        if self._computer_stop_event.is_set():
+                            break
+                    else:
+                        log("Reached the 8-step limit. Start a new task to continue.")
+                except Exception as exc:
+                    log("Computer Use stopped: " + str(exc))
+                finally:
+                    state["running"] = False
+                    def reset():
+                        if win.winfo_exists():
+                            start_button.configure(state="normal", text="Start task")
+                            stop_button.configure(state="disabled")
+                    self.root.after(0, reset)
+                    self.root.after(0, lambda: self.status.configure(text="Ready"))
+            threading.Thread(target=worker, daemon=True).start()
+        start_button = self._button(buttons, "Start task", start, primary=True)
+        start_button.pack(side="left")
+        stop_button = self._button(buttons, "Stop", stop)
+        stop_button.configure(state="disabled")
+        stop_button.pack(side="left", padx=8)
+        self._button(buttons, "Close", win.destroy).pack(side="right")
+
     def _integration_card(self, parent, title, subtitle):
         card = tk.Frame(parent, bg=COLORS["panel"], highlightthickness=1,
                         highlightbackground=COLORS["border"])
@@ -601,6 +765,41 @@ class NovaApp:
         tk.Label(github, text="Default repository (owner/name)", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
         tk.Entry(github, textvariable=github_repo, bg=COLORS["input"], fg=COLORS["text"],
                  insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 9), ipady=7)
+        tk.Label(github, text="Your repositories", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
+        repo_list = tk.Listbox(
+            github, height=4, bg=COLORS["input"], fg=COLORS["text"],
+            selectbackground=COLORS["accent"], selectforeground="#FFFFFF",
+            relief="flat", highlightthickness=0, exportselection=False,
+            font=("Segoe UI", 8),
+        )
+        repo_list.pack(fill="x", padx=14, pady=(4, 6))
+        repo_rows = []
+        def load_github_repositories():
+            def show_repositories(repositories):
+                repo_rows.clear()
+                repo_list.delete(0, "end")
+                for item in repositories:
+                    full_name = item.get("full_name")
+                    if not full_name:
+                        continue
+                    repo_rows.append(item)
+                    visibility = "private" if item.get("private") else "public"
+                    repo_list.insert("end", f"{full_name}  ·  {visibility}")
+                if not repo_rows:
+                    repo_list.insert("end", "No repositories were returned.")
+            self._run_integration_task(
+                "Loading GitHub repositories",
+                self.integrations.github_repositories,
+                show_repositories,
+            )
+        def select_github_repository(_event=None):
+            selected = repo_list.curselection()
+            if selected and selected[0] < len(repo_rows):
+                full_name = repo_rows[selected[0]].get("full_name", "")
+                github_repo.set(full_name)
+                self.integrations.set_setting("github_target_repo", full_name)
+        repo_list.bind("<<ListboxSelect>>", select_github_repository)
+        self._button(github, "Load my repositories", load_github_repositories).pack(anchor="w", padx=14, pady=(0, 8))
         github_actions = tk.Frame(github, bg=COLORS["panel"])
         github_actions.pack(fill="x", padx=14, pady=(0, 12))
         def connect_github():
