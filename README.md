@@ -1,49 +1,73 @@
-# NOVA Agent
+# NEXORA Desktop Agent
 
-A lightweight, local-first Windows coding assistant powered by Ollama.
+A local-first Windows AI desktop assistant powered by Ollama, with optional cloud models and connected developer tools.
 
-## Current MVP
-- Local model chat through Ollama; no cloud API key required.
-- Optional OpenAI-compatible cloud providers configured in the desktop UI.
-- API keys stored in the operating-system credential store through Python keyring; keys are not written to the repository.
-- Default model: `qwen2.5-coder:1.5b` (small CPU-friendly starting point).
-- Bounded agent loop (up to five tool rounds per task).
-- Workspace file listing and reading.
-- Proposed file writes require explicit approval in the desktop app.
-- Workspace path checks prevent parent-directory traversal.
-- Tkinter desktop interface; no large UI framework.
+## Features
+- Chat-style desktop UI with a workspace browser and model selector.
+- Local model chat through Ollama; optional Groq cloud models.
+- Secure API credential storage through the operating-system credential store.
+- Bounded coding-agent loop for listing, reading and proposing workspace file changes.
+- File writes require explicit approval and workspace paths are checked.
+- GitHub device sign-in and approved file uploads to a configured repository.
+- Gmail desktop OAuth and email sending with a confirmation prompt.
+- Detect, locate and launch Blender and Roblox Studio, including opening supported project files.
+- Windows executable builds through GitHub Actions.
 
 ## Requirements
 - Windows 10/11
 - Python 3.10+
-- Ollama for Windows
+- Ollama for local models (optional if using a configured cloud provider)
 
 ## Setup
-1. Install Python 3.10+ and Ollama.
-2. In PowerShell, run `ollama pull qwen2.5-coder:1.5b`.
-3. Clone this repository and open its folder.
+1. Install Python 3.10+.
+2. Install Ollama if you want local models, then run `ollama pull qwen2.5-coder:1.5b`.
+3. Clone this repository.
 4. Run `powershell -ExecutionPolicy Bypass -File .\\scripts\\setup.ps1`.
-5. Start NOVA with `python .\\app.py`.
-6. Open **AI Provider / API Keys** in the sidebar to configure a cloud provider. Enter an HTTPS OpenAI-compatible base URL, model ID and API key. The cloud model appears in the model selector after refreshing.
+5. Start the app with `python .\\app.py`.
 
-## How to use
-1. Open NOVA and select the folder of the project you want to work on.
-2. Describe a task, such as asking NOVA to inspect the project or implement a small feature.
-3. NOVA can list and read files, then propose a complete file replacement.
-4. Review the preview and approve or decline each write.
+## Connect GitHub
+1. Create a GitHub OAuth App in your GitHub developer settings.
+2. Enable **Device Flow** for the OAuth App.
+3. Copy its Client ID into NEXORA → Integrations → GitHub.
+4. Set a target repository using `owner/repository`.
+5. Choose **Connect GitHub**, open the official GitHub authorization page, and enter the one-time code shown by NEXORA.
+6. Select a workspace file and choose **Push selected file**. NEXORA asks for confirmation before creating a commit.
 
-## Cloud provider compatibility
-NOVA currently supports providers exposing the OpenAI Chat Completions API at `<base_url>/chat/completions`. Use the provider's documented HTTPS base URL and exact model ID. API usage may incur charges or be rate-limited by the provider. Local Ollama models remain available independently.
+The current OAuth configuration requests the `repo` scope to support private repositories. This scope is broad and can grant access to private repositories available to the authorizing account. Only connect an OAuth App you trust. A future GitHub App installation flow with per-repository selection would provide narrower permissions.
 
-## Safety and current limitations
-NOVA only exposes list/read/write tools scoped to the selected workspace. It does not execute terminal commands, browse the web, control Windows applications, or run as administrator. Do not put passwords, API keys, or private credentials in the workspace. The small model may misunderstand tasks; review changes and test your project yourself.
+## Connect Gmail
+1. Open Google Cloud Console and create or select a project.
+2. Enable the Gmail API.
+3. Configure the OAuth consent screen and add your Google account as a test user if the app is in testing.
+4. Create an OAuth client ID of type **Desktop app**.
+5. Download its JSON file and choose it in NEXORA → Integrations → Gmail.
+6. Sign in in the browser window and approve the Gmail send permission.
+7. Use **Compose email**. NEXORA shows the recipient and subject and asks for confirmation before sending.
 
-## Roadmap
-- Diff-based edits and rollback.
-- Approved terminal commands and test execution, restricted to the workspace.
-- Automated tests and task verification.
-- Optional browser and Windows UI automation with explicit approval.
-- GitHub, Gmail and Google OAuth integrations are not included in this provider-settings update; they require separate OAuth setup and scoped permissions.
-- Windows executable packaging.
+The Gmail integration requests the send scope only, in addition to basic identity scopes. Google may require app verification before broad public distribution.
 
-This is an early MVP, not a full autonomous replacement for Codex.
+## Blender and Roblox Studio
+Open **Integrations**:
+- If an app is detected automatically, choose **Launch**.
+- If it is installed elsewhere, use **Locate** and select its Windows executable.
+- Use **Open project** to select a `.blend`, `.rbxl` or `.rbxlx` project file.
+
+NEXORA does not automate actions inside those applications; it opens the app or project.
+
+## Windows SmartScreen and signing
+GitHub Actions builds `NEXORA.exe`. If a legitimate publisher PFX certificate is configured in repository Actions secrets as `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`, the workflow signs the executable with Authenticode and a timestamp. Without those secrets, the artifact is unsigned.
+
+Signing does not guarantee that SmartScreen warnings disappear immediately. SmartScreen reputation is determined by Microsoft. Do not disable Defender or bypass its checks. For wider distribution, use a trusted code-signing certificate and consider Microsoft Store distribution.
+
+## Tests
+Run:
+```powershell
+python -m compileall -q app.py nova tests
+python -m unittest discover -s tests -v
+```
+
+## Security notes
+- OAuth tokens are stored using the operating-system credential store, not in the repository.
+- Never commit OAuth credential JSON files, certificates, passwords or API keys.
+- GitHub uploads and Gmail sends require explicit user confirmation.
+- NEXORA's local coding tools remain scoped to the selected workspace and do not expose an unrestricted shell or administrator access.
