@@ -50,7 +50,7 @@ def run_task(client, workspace, model, user_request, approve_write, status=None,
     for round_number in range(max_rounds):
         if status:
             status(f"Working… step {round_number + 1}/{max_rounds}")
-        raw = client.chat(messages, model=model)
+        raw = client.chat(messages, model=model, json_mode=True)
         data = _parse_response(raw)
         last_message = str(data.get("message", "")).strip() or last_message
         actions = data.get("actions", [])
