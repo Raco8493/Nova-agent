@@ -1,4 +1,4 @@
-Write-Host "Setting up NOVA Agent..." -ForegroundColor Cyan
+Write-Host "Setting up NEXORA Desktop..." -ForegroundColor Cyan
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
     Write-Error "Python 3.10+ was not found. Install Python from python.org, then reopen PowerShell."
     exit 1
@@ -10,4 +10,4 @@ if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
 } else {
     Write-Host "Ollama detected. Make sure a model is available: ollama pull qwen2.5-coder:1.5b" -ForegroundColor Green
 }
-Write-Host "Setup complete. Start NOVA with: python app.py" -ForegroundColor Green
+Write-Host "Setup complete. Start NEXORA with: python app.py" -ForegroundColor Green
