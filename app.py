@@ -428,8 +428,8 @@ class NovaApp:
                 connected = True
                 names = models or [DEFAULT_MODEL]
                 error = None
-            except OllamaError as exc:
-                message = "Ollama offline"
+            except (OllamaError, ProviderError) as exc:
+                message = "Provider connection error"
                 connected = False
                 models = []
                 names = [DEFAULT_MODEL]
