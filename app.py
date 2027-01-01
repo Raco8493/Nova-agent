@@ -377,7 +377,6 @@ class NovaApp:
         win.geometry("460x210")
         win.configure(bg=COLORS["app"])
         win.transient(self.root)
-        win.grab_set()
 
         msg = (
             "Welcome to NOVA! Enter your own Groq API key (gsk_...) to get started.\n"
