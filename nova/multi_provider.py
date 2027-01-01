@@ -1,4 +1,4 @@
-"""Local Ollama, Google AI Studio Gemini and Groq providers for NOVA."""
+"""Local Ollama and Groq providers for NOVA."""
 import json
 from pathlib import Path
 
@@ -18,7 +18,6 @@ except ImportError:
 
 SETTINGS_PATH = Path.home() / ".nova" / "providers.json"
 SERVICE = "NOVA-Agent"
-GEMINI_KEY_NAME = "google-ai-studio"
 GROQ_KEY_NAME = "groq"
 
 
@@ -40,11 +39,21 @@ def save_settings(data):
 
 
 class MultiProviderClient:
-    """Drop-in chat client for Ollama, Gemini and Groq models."""
+    """Drop-in chat client for Ollama and Groq models."""
 
     def __init__(self):
         from nova.ollama_client import OllamaClient
         self.local = OllamaClient()
+        self._remove_legacy_cloud_key()
+
+    def _remove_legacy_cloud_key(self):
+        """Remove the retired cloud credential from this PC."""
+        if keyring is None:
+            return
+        try:
+            keyring.delete_password(SERVICE, "google-ai-studio")
+        except Exception:
+            pass
 
     def _get_key(self, key_name, provider_name):
         if keyring is None:
@@ -72,9 +81,6 @@ class MultiProviderClient:
                 f"Could not save the {provider_name} key in Windows Credential Manager."
             ) from exc
 
-    def _gemini_key(self):
-        return self._get_key(GEMINI_KEY_NAME, "Google AI Studio")
-
     def _groq_key(self):
         return self._get_key(GROQ_KEY_NAME, "Groq")
 
@@ -87,43 +93,20 @@ class MultiProviderClient:
         except Exception:
             pass
 
-        # Each provider is independent: a bad/missing Groq key must not hide Gemini models.
-        providers = (
-            ("Google AI Studio", self._gemini_key, self._list_gemini_models),
-            ("Groq", self._groq_key, self._list_groq_models),
-        )
-        for label, get_key, list_fn in providers:
-            try:
-                api_key = get_key()
-                if api_key:
-                    models.extend(list_fn(api_key))
-            except ProviderError as exc:
-                errors.append(str(exc))
-            except requests.RequestException as exc:
-                errors.append(f"{label}: network request failed ({exc}).")
+        try:
+            api_key = self._groq_key()
+            if api_key:
+                models.extend(self._list_groq_models(api_key))
+        except ProviderError as exc:
+            errors.append(str(exc))
+        except requests.RequestException as exc:
+            errors.append(f"Groq: network request failed ({exc}).")
 
         if not models and errors:
             raise ProviderError("Could not load cloud models. " + " | ".join(errors))
         # Keep a short diagnostic for the UI without blocking models from healthy providers.
         self.last_provider_errors = errors
         return models
-
-    def _list_gemini_models(self, api_key):
-        response = requests.get(
-            "https://generativelanguage.googleapis.com/v1beta/models",
-            headers={"x-goog-api-key": api_key}, timeout=25,
-        )
-        if not response.ok:
-            raise ProviderError(
-                f"Google AI Studio returned HTTP {response.status_code}. Check its API key."
-            )
-        result = []
-        for item in response.json().get("models", []):
-            if "generateContent" in item.get("supportedGenerationMethods", []):
-                name = item.get("name", "")
-                if name.startswith("models/"):
-                    result.append("gemini:" + name.removeprefix("models/"))
-        return result
 
     def _list_groq_models(self, api_key):
         response = requests.get(
@@ -142,62 +125,9 @@ class MultiProviderClient:
 
     def chat(self, messages, model="qwen2.5-coder:1.5b", on_token=None, json_mode=False):
         model = str(model)
-        if model.startswith("gemini:"):
-            return self._gemini_chat(messages, model, on_token, json_mode)
         if model.startswith("groq:"):
             return self._groq_chat(messages, model, on_token, json_mode)
         return self.local.chat(messages, model=model, on_token=on_token, json_mode=json_mode)
-
-    def _gemini_chat(self, messages, model, on_token=None, json_mode=False):
-        api_key = self._gemini_key()
-        if not api_key:
-            raise ProviderError("Add your Google AI Studio API key using its API Key box.")
-        model_id = model.split(":", 1)[1]
-        contents = []
-        system_instruction = None
-        for item in messages:
-            role = item.get("role", "user")
-            body = item.get("content", "")
-            if not isinstance(body, str):
-                body = str(body)
-            if role == "system":
-                system_instruction = body
-                continue
-            gemini_role = "model" if role == "assistant" else "user"
-            if contents and contents[-1]["role"] == gemini_role:
-                contents[-1]["parts"].append({"text": body})
-            else:
-                contents.append({"role": gemini_role, "parts": [{"text": body}]})
-        payload = {"contents": contents, "generationConfig": {"temperature": 0.2}}
-        if system_instruction:
-            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
-        if json_mode:
-            payload["generationConfig"]["responseMimeType"] = "application/json"
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            + model_id + ":generateContent"
-        )
-        try:
-            response = requests.post(
-                url, headers={"x-goog-api-key": api_key}, json=payload, timeout=180,
-            )
-            response.raise_for_status()
-            data = response.json()
-            result = "".join(
-                part.get("text", "")
-                for part in data["candidates"][0]["content"]["parts"]
-                if isinstance(part, dict)
-            )
-            if not result:
-                raise ProviderError("Gemini returned an empty response.")
-            if on_token:
-                on_token(result)
-            return result
-        except requests.RequestException as exc:
-            detail = f" (HTTP {exc.response.status_code})" if exc.response is not None else ""
-            raise ProviderError(f"Google AI Studio request failed{detail}: {exc}") from exc
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise ProviderError("Google AI Studio returned an unexpected response.") from exc
 
     def _groq_chat(self, messages, model, on_token=None, json_mode=False):
         api_key = self._groq_key()
@@ -325,10 +255,6 @@ def install_provider_controls(app):
         })
         return card
 
-    app._gemini_key_panel = add_card(
-        "Google AI Studio", "Gemini models · API key stored on this PC",
-        GEMINI_KEY_NAME, "Google AI Studio",
-    )
     app._groq_key_panel = add_card(
         "Groq", "Fast cloud models · API key stored on this PC",
         GROQ_KEY_NAME, "Groq",
