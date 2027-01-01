@@ -3,7 +3,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
-from nova.ollama_client import OllamaClient, OllamaError
+from nova.ollama_client import OllamaError
+from nova.multi_provider import MultiProviderClient, ProviderError, install_provider_controls
 from nova.workspace import Workspace
 from nova.agent import run_task, AgentError
 
@@ -25,13 +26,14 @@ class NovaApp:
         self.root.geometry("1180x780")
         self.root.minsize(820, 580)
         self.root.configure(bg=COLORS["app"])
-        self.client = OllamaClient()
+        self.client = MultiProviderClient()
         self.model = tk.StringVar(value=DEFAULT_MODEL)
         self.workspace = Workspace(Path.home() / "NOVA-Workspace")
         self.busy = False
         self._model_names = []
         self._configure_styles()
         self._build()
+        install_provider_controls(self)
         self._refresh_workspace_files()
         self._refresh_models()
 
@@ -505,7 +507,7 @@ class NovaApp:
                     self.client, self.workspace, model, prompt,
                     self._approve_write, status=self._set_status,
                 )
-            except (OllamaError, AgentError) as exc:
+            except (OllamaError, ProviderError, AgentError) as exc:
                 answer = f"Error: {exc}"
             except Exception as exc:
                 answer = f"Unexpected error: {exc}"
