@@ -429,6 +429,7 @@ class NovaApp:
             except OllamaError as exc:
                 message = "Ollama offline"
                 connected = False
+                models = []
                 names = [DEFAULT_MODEL]
                 error = str(exc)
 
