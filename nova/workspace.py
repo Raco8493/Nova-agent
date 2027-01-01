@@ -3,7 +3,8 @@ from pathlib import Path
 
 
 class Workspace:
-    def __init__(self, root):
+    def __init__(self, root, full_access=False):
+        self.full_access = full_access
         self.set_root(root)
 
     def set_root(self, root):
@@ -11,11 +12,15 @@ class Workspace:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def resolve(self, relative_path):
-        candidate = (self.root / relative_path).resolve()
-        try:
-            candidate.relative_to(self.root)
-        except ValueError as exc:
-            raise ValueError("Path is outside the selected workspace.") from exc
+        p = Path(relative_path).expanduser()
+        if self.full_access and p.is_absolute():
+            return p.resolve()
+        candidate = (self.root / p).resolve()
+        if not self.full_access:
+            try:
+                candidate.relative_to(self.root)
+            except ValueError as exc:
+                raise ValueError("Path is outside the selected workspace.") from exc
         return candidate
 
     def list_files(self, limit=300):
