@@ -412,7 +412,7 @@ class NovaApp:
             if not key:
                 return
             try:
-                self.client.set_groq_key(key)
+                self.client._set_key("groq", "Groq", key)
                 self._refresh_models()
                 win.destroy()
                 messagebox.showinfo("Saved", "API key saved securely in Windows Credential Manager.")
