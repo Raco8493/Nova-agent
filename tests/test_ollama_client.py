@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 
@@ -8,11 +8,14 @@ from nova.ollama_client import OllamaClient, OllamaError
 
 class OllamaClientTests(unittest.TestCase):
     def test_missing_local_model_has_actionable_message(self):
-        response = requests.Response()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
         response.status_code = 404
-        response.url = "http://127.0.0.1:11434/api/chat"
-        response._content = b'{"error":"model not found"}'
-        response.request = requests.Request("POST", response.url).prepare()
+        response.json.return_value = {"error": "model not found"}
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "404 model not found", response=response
+        )
 
         with patch("nova.ollama_client.requests.post", return_value=response):
             with self.assertRaisesRegex(
