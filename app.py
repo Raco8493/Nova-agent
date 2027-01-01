@@ -822,13 +822,51 @@ class NovaApp:
                  wraplength=620).pack(anchor="w", padx=22, pady=(0, 12))
 
         github = self._integration_card(
-            body, "GitHub", "Connect with a GitHub OAuth App. Device Flow must be enabled in that app's settings."
+            body, "GitHub",
+            "Sign in with GitHub in your browser, then choose the repository NEXORA should use."
         )
         github_id = tk.StringVar(value=self.integrations.get_setting("github_client_id", ""))
         github_repo = tk.StringVar(value=self.integrations.get_setting("github_target_repo", ""))
-        tk.Label(github, text="OAuth App Client ID", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
-        tk.Entry(github, textvariable=github_id, bg=COLORS["input"], fg=COLORS["text"],
-                 insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 8), ipady=7)
+        tk.Label(
+            github, text="NEXORA OAuth App Client ID (one-time setup)",
+            bg=COLORS["panel"], fg=COLORS["muted"],
+        ).pack(anchor="w", padx=14)
+        tk.Entry(
+            github, textvariable=github_id, bg=COLORS["input"], fg=COLORS["text"],
+            insertbackground=COLORS["text"], relief="flat",
+        ).pack(fill="x", padx=14, pady=(4, 7), ipady=7)
+
+        def open_github_developer_settings():
+            import webbrowser
+            webbrowser.open("https://github.com/settings/developers")
+
+        setup_row = tk.Frame(github, bg=COLORS["panel"])
+        setup_row.pack(fill="x", padx=14, pady=(0, 7))
+        self._button(
+            setup_row, "Create / manage OAuth App",
+            open_github_developer_settings,
+        ).pack(side="left")
+        tk.Label(
+            github,
+            text=(
+                "Create the app once, enable Device Flow, and paste its Client ID above. "
+                "NEXORA then opens GitHub's official authorization page; you never enter "
+                "your GitHub password inside NEXORA. ChatGPT's separate GitHub connection "
+                "cannot be reused by another desktop app."
+            ),
+            bg=COLORS["panel"], fg=COLORS["muted"], wraplength=570,
+            justify="left", font=("Segoe UI", 8),
+        ).pack(anchor="w", padx=14, pady=(0, 9))
+        tk.Label(
+            github,
+            text=(
+                "Permission note: this OAuth App currently requests repo access. "
+                "Choosing a default repository does not narrow the token's access to "
+                "other repositories you authorize."
+            ),
+            bg=COLORS["panel"], fg=COLORS["yellow"], wraplength=570,
+            justify="left", font=("Segoe UI", 8),
+        ).pack(anchor="w", padx=14, pady=(0, 9))
         tk.Label(github, text="Default repository (owner/name)", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
         tk.Entry(github, textvariable=github_repo, bg=COLORS["input"], fg=COLORS["text"],
                  insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 9), ipady=7)
@@ -895,13 +933,23 @@ class NovaApp:
                     tk.Label(code_win, text="Keep this code private. NEXORA will finish connecting after you approve it.",
                              bg=COLORS["app"], fg=COLORS["muted"], wraplength=360).pack(padx=22, pady=10)
                     code_win.update_idletasks()
+                    # Open GitHub's official device page after showing the one-time code.
+                    webbrowser.open(flow.get("verification_uri", "https://github.com/login/device"))
+
+                    def github_connected(user):
+                        if code_win.winfo_exists():
+                            code_win.destroy()
+                        messagebox.showinfo(
+                            "GitHub connected",
+                            "Connected as " + user.get("login", "GitHub user") + ".",
+                            parent=win,
+                        )
+                        load_github_repositories()
+
                     self._run_integration_task(
                         "Waiting for GitHub authorization",
                         lambda: self.integrations.complete_github_device_flow(flow),
-                        lambda user: (code_win.destroy(),
-                            messagebox.showinfo("GitHub connected",
-                                "Connected as " + user.get("login", "GitHub user") + ".",
-                                parent=win))
+                        github_connected,
                     )
                 self.root.after(0, show_code)
             self._run_integration_task("Starting GitHub sign-in", begin)
