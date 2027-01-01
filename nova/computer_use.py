@@ -12,10 +12,7 @@ import time
 
 from PIL import Image
 
-try:
-    import pyautogui
-except ImportError:
-    pyautogui = None
+pyautogui = None
 
 
 class ComputerUseError(RuntimeError):
@@ -33,10 +30,16 @@ ALLOWED_KEYS = {
 
 
 def _desktop():
+    global pyautogui
     if pyautogui is None:
-        raise ComputerUseError(
-            "Computer Use needs pyautogui and Pillow. Reinstall NEXORA using the latest setup."
-        )
+        try:
+            import pyautogui as desktop_gui
+            pyautogui = desktop_gui
+        except Exception as exc:
+            raise ComputerUseError(
+                "Computer Use needs a supported interactive desktop session and pyautogui. "
+                "Reinstall NEXORA using the latest setup."
+            ) from exc
     pyautogui.FAILSAFE = True
     pyautogui.PAUSE = 0.25
     return pyautogui
