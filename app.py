@@ -31,9 +31,15 @@ class NovaApp:
         self.root.configure(bg=COLORS["app"])
         self.client = MultiProviderClient()
         self.model = tk.StringVar(value=DEFAULT_MODEL)
-        self.workspace = Workspace(Path.home() / "NEXORA-Workspace")
         self.attachments = []
         self.settings_path = Path.home() / ".nexora" / "settings.json"
+        saved_settings = {}
+        try:
+            saved_settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        workspace_root = saved_settings.get("workspace", str(Path.home() / "NEXORA-Workspace"))
+        self.workspace = Workspace(Path(workspace_root))
         self.busy = False
         self._model_names = []
         self._configure_styles()
@@ -178,7 +184,7 @@ class NovaApp:
             font=("Segoe UI", 7, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            safety, text="NOVA asks for your approval before writing or changing files.",
+            safety, text="NEXORA asks for your approval before writing or changing files.",
             bg=COLORS["sidebar"], fg=COLORS["muted"], font=("Segoe UI", 8),
             wraplength=225, justify="left",
         ).pack(anchor="w", pady=(5, 0))
@@ -245,7 +251,7 @@ class NovaApp:
             relief="flat", bd=0, padx=14, pady=12, font=("Segoe UI", 10),
         )
         self.input.grid(row=0, column=0, sticky="nsew", padx=(2, 0), pady=2)
-        self.input.insert("1.0", "Message NOVA…")
+        self.input.insert("1.0", "Message NEXORA…")
         self.input.configure(fg=COLORS["muted"])
         self.input.bind("<FocusIn>", self._clear_placeholder)
         self.input.bind("<Return>", self._enter_to_send)
@@ -262,13 +268,13 @@ class NovaApp:
         ).grid(row=1, column=0, sticky="w", pady=(7, 0))
 
         self._append(
-            "NOVA",
+            "NEXORA",
             "Ready. Describe a coding task and I can inspect your workspace and propose file changes.",
             "nova",
         )
         self._append(
             "Safety",
-            "NOVA can list and read workspace files. Every file write requires your approval. Terminal and administrator access are not enabled.",
+            "NEXORA can list and read workspace files. Every file write requires your approval. Terminal and administrator access are not enabled.",
             "system",
         )
 
@@ -300,7 +306,7 @@ class NovaApp:
         self.chat_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _clear_placeholder(self, _event=None):
-        if self.input.get("1.0", "end-1c") == "Message NOVA…":
+        if self.input.get("1.0", "end-1c") == "Message NEXORA…":
             self.input.delete("1.0", "end")
             self.input.configure(fg=COLORS["text"])
 
@@ -340,7 +346,7 @@ class NovaApp:
         label_color = COLORS["accent"] if is_user else (
             COLORS["yellow"] if is_system else COLORS["text"]
         )
-        display_name = "YOU" if is_user else ("NOTICE" if is_system else "✦  NOVA")
+        display_name = "YOU" if is_user else ("NOTICE" if is_system else "✦  NEXORA")
         tk.Label(
             heading, text=display_name, bg=bubble_bg, fg=label_color,
             font=("Segoe UI", 8, "bold"),
@@ -398,7 +404,7 @@ class NovaApp:
             self.workspace.set_root(folder)
             self.workspace_label.configure(text=self._short_path(self.workspace.root))
             self._refresh_workspace_files()
-            self._append("NOVA", f"Workspace set to {self.workspace.root}", "nova")
+            self._append("NEXORA", f"Workspace set to {self.workspace.root}", "nova")
 
     def _refresh_workspace_files(self):
         try:
@@ -481,7 +487,7 @@ class NovaApp:
                 suffix = "\n… (preview truncated)" if len(content) > 5000 else ""
                 answer["approved"] = messagebox.askyesno(
                     "Approve file change",
-                    f"NOVA wants to write this file inside the selected workspace:\n\n{path}\n\n"
+                    f"NEXORA wants to write this file inside the selected workspace:\n\n{path}\n\n"
                     f"Preview (up to 5,000 characters):\n\n{preview}{suffix}\n\nApply this change?",
                     parent=self.root,
                 )
@@ -549,13 +555,15 @@ class NovaApp:
         if self.busy:
             return
         prompt = self.input.get("1.0", "end").strip()
-        if not prompt or prompt == "Message NOVA…":
-            return
+        if not prompt or prompt == "Message NEXORA…":
+            if not self.attachments:
+                return
+            prompt = "Please analyze the attached image(s) and describe what you can see."
         model = self.model.get().strip() or DEFAULT_MODEL
         self.input.delete("1.0", "end")
         self.input.configure(fg=COLORS["text"])
         self._append("You", prompt, "user")
-        self._append("NOVA", "Starting task…", "nova")
+        self._append("NEXORA", "Starting task…", "nova")
         self.busy = True
         self.send_button.configure(state="disabled", text="Working…")
         self.refresh_button.configure(state="disabled")
