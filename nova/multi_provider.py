@@ -1,4 +1,4 @@
-"""Local Ollama plus Google AI Studio Gemini and Groq support for NOVA."""
+"""Local Ollama, Google AI Studio Gemini and Groq providers for NOVA."""
 import json
 from pathlib import Path
 
@@ -6,6 +6,13 @@ import requests
 
 try:
     import keyring
+    # Prefer the native Windows Credential Manager in packaged Windows builds.
+    if __import__("os").name == "nt":
+        try:
+            from keyring.backends.Windows import WinVaultKeyring
+            keyring.set_keyring(WinVaultKeyring())
+        except Exception:
+            pass
 except ImportError:
     keyring = None
 
@@ -41,11 +48,29 @@ class MultiProviderClient:
 
     def _get_key(self, key_name, provider_name):
         if keyring is None:
-            raise ProviderError("The keyring package is unavailable. Reinstall NOVA.")
+            raise ProviderError("Secure key storage is unavailable. Reinstall NOVA with its Windows keyring support.")
         try:
             return keyring.get_password(SERVICE, key_name)
         except Exception as exc:
-            raise ProviderError(f"Secure storage could not read the {provider_name} API key.") from exc
+            raise ProviderError(
+                f"Could not access the saved {provider_name} key in Windows Credential Manager."
+            ) from exc
+
+    def _set_key(self, key_name, provider_name, value):
+        if keyring is None:
+            raise ProviderError("Secure key storage is unavailable. Reinstall NOVA with its Windows keyring support.")
+        try:
+            keyring.set_password(SERVICE, key_name, value)
+            # Verify that the credential can immediately be read back.
+            saved = keyring.get_password(SERVICE, key_name)
+            if saved != value:
+                raise ProviderError(f"{provider_name} key could not be verified after saving.")
+        except ProviderError:
+            raise
+        except Exception as exc:
+            raise ProviderError(
+                f"Could not save the {provider_name} key in Windows Credential Manager."
+            ) from exc
 
     def _gemini_key(self):
         return self._get_key(GEMINI_KEY_NAME, "Google AI Studio")
@@ -54,51 +79,66 @@ class MultiProviderClient:
         return self._get_key(GROQ_KEY_NAME, "Groq")
 
     def list_models(self):
+        models = []
+        errors = []
+
         try:
-            models = self.local.list_models()
+            models.extend(self.local.list_models())
         except Exception:
-            models = []
+            pass
 
-        gemini_key = self._gemini_key()
-        if gemini_key:
+        # Each provider is independent: a bad/missing Groq key must not hide Gemini models.
+        providers = (
+            ("Google AI Studio", self._gemini_key, self._list_gemini_models),
+            ("Groq", self._groq_key, self._list_groq_models),
+        )
+        for label, get_key, list_fn in providers:
             try:
-                response = requests.get(
-                    "https://generativelanguage.googleapis.com/v1beta/models",
-                    headers={"x-goog-api-key": gemini_key}, timeout=25,
-                )
-                response.raise_for_status()
-                for item in response.json().get("models", []):
-                    methods = item.get("supportedGenerationMethods", [])
-                    name = item.get("name", "")
-                    if "generateContent" in methods and name.startswith("models/"):
-                        models.append("gemini:" + name.removeprefix("models/"))
+                api_key = get_key()
+                if api_key:
+                    models.extend(list_fn(api_key))
+            except ProviderError as exc:
+                errors.append(str(exc))
             except requests.RequestException as exc:
-                detail = f" (HTTP {exc.response.status_code})" if exc.response is not None else ""
-                raise ProviderError(
-                    "Google AI Studio could not list models" + detail +
-                    ". Check the API key and internet connection."
-                ) from exc
+                errors.append(f"{label}: network request failed ({exc}).")
 
-        groq_key = self._groq_key()
-        if groq_key:
-            try:
-                response = requests.get(
-                    "https://api.groq.com/openai/v1/models",
-                    headers={"Authorization": f"Bearer {groq_key}"}, timeout=25,
-                )
-                response.raise_for_status()
-                for item in response.json().get("data", []):
-                    model_id = item.get("id")
-                    if model_id:
-                        models.append("groq:" + model_id)
-            except requests.RequestException as exc:
-                detail = f" (HTTP {exc.response.status_code})" if exc.response is not None else ""
-                raise ProviderError(
-                    "Groq could not list models" + detail +
-                    ". Check the API key and internet connection."
-                ) from exc
-
+        if not models and errors:
+            raise ProviderError("Could not load cloud models. " + " | ".join(errors))
+        # Keep a short diagnostic for the UI without blocking models from healthy providers.
+        self.last_provider_errors = errors
         return models
+
+    def _list_gemini_models(self, api_key):
+        response = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key}, timeout=25,
+        )
+        if not response.ok:
+            raise ProviderError(
+                f"Google AI Studio returned HTTP {response.status_code}. Check its API key."
+            )
+        result = []
+        for item in response.json().get("models", []):
+            if "generateContent" in item.get("supportedGenerationMethods", []):
+                name = item.get("name", "")
+                if name.startswith("models/"):
+                    result.append("gemini:" + name.removeprefix("models/"))
+        return result
+
+    def _list_groq_models(self, api_key):
+        response = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"}, timeout=25,
+        )
+        if not response.ok:
+            raise ProviderError(
+                f"Groq returned HTTP {response.status_code}. Check its API key."
+            )
+        return [
+            "groq:" + item["id"]
+            for item in response.json().get("data", [])
+            if item.get("id")
+        ]
 
     def chat(self, messages, model="qwen2.5-coder:1.5b", on_token=None, json_mode=False):
         model = str(model)
@@ -189,83 +229,104 @@ class MultiProviderClient:
 
 
 def install_provider_controls(app):
-    """Add separate inline API-key fields for Google AI Studio and Groq."""
+    """Create compact, clearly separated provider cards in the sidebar."""
     import tkinter as tk
 
-    def add_provider_button(label, key_name, provider_label, refresh_hint):
-        panel = tk.Frame(
+    heading = tk.Label(
+        app.sidebar, text="AI PROVIDERS", bg="#111113", fg="#A1A1AA",
+        font=("Segoe UI", 8, "bold"),
+    )
+    heading.pack(anchor="w", padx=17, pady=(12, 7))
+
+    def add_card(label, subtitle, key_name, provider_label):
+        card = tk.Frame(
             app.sidebar, bg="#202024", highlightthickness=1,
             highlightbackground="#34343A",
         )
-        panel.pack(fill="x", padx=14, pady=(0, 8))
-        button = tk.Button(
-            panel, text=label,
-            command=lambda: _toggle_key_field(
-                app, panel, button, key_name, provider_label, refresh_hint
-            ),
-            bg="#27272A", fg="#F4F4F5", activebackground="#34343A",
-            activeforeground="#FFFFFF", relief="flat", bd=0,
-            padx=10, pady=9, cursor="hand2", font=("Segoe UI", 9),
+        card.pack(fill="x", padx=14, pady=(0, 8))
+        top = tk.Frame(card, bg="#202024")
+        top.pack(fill="x", padx=10, pady=(9, 4))
+        dot = tk.Label(top, text="●", bg="#202024", fg="#A1A1AA",
+                       font=("Segoe UI", 8))
+        dot.pack(side="left", padx=(0, 7))
+        tk.Label(top, text=label, bg="#202024", fg="#F4F4F5",
+                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        status = tk.Label(card, text=subtitle, bg="#202024", fg="#A1A1AA",
+                          font=("Segoe UI", 7))
+        status.pack(anchor="w", padx=25, pady=(0, 7))
+        field = tk.Entry(
+            card, bg="#222226", fg="#F4F4F5", insertbackground="#FFFFFF",
+            selectbackground="#6366F1", relief="flat", bd=0,
+            show="•", font=("Segoe UI", 9),
         )
-        button.pack(fill="x")
-        return panel, button
+        field.pack(fill="x", padx=10, pady=(0, 7), ipady=7)
+        field.insert(0, "")
+        actions = tk.Frame(card, bg="#202024")
+        actions.pack(fill="x", padx=10, pady=(0, 9))
+        save_button = tk.Button(
+            actions, text="Save key", bg="#6366F1", fg="#FFFFFF",
+            activebackground="#5558E8", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=12, pady=6, cursor="hand2",
+            font=("Segoe UI", 8, "bold"),
+        )
+        save_button.pack(side="left")
+        clear_button = tk.Button(
+            actions, text="Clear", bg="#27272A", fg="#A1A1AA",
+            activebackground="#34343A", activeforeground="#FFFFFF",
+            relief="flat", bd=0, padx=10, pady=6, cursor="hand2",
+            font=("Segoe UI", 8),
+        )
+        clear_button.pack(side="left", padx=(6, 0))
 
-    app._gemini_key_panel, app._gemini_key_button = add_provider_button(
-        "⚿  Google AI Studio · API Key",
-        GEMINI_KEY_NAME, "Google AI Studio", "Gemini",
-    )
-    app._groq_key_panel, app._groq_key_button = add_provider_button(
-        "⚿  Groq · API Key",
-        GROQ_KEY_NAME, "Groq", "Groq",
-    )
+        def set_status(message, color="#A1A1AA"):
+            status.configure(text=message, fg=color)
 
-
-def _toggle_key_field(app, panel, button, key_name, provider_label, model_label):
-    import tkinter as tk
-
-    entry_attr = "_key_entry_" + key_name.replace("-", "_")
-    hint_attr = "_key_hint_" + key_name.replace("-", "_")
-    existing = getattr(app, entry_attr, None)
-    if existing is not None:
-        existing.destroy()
-        setattr(app, entry_attr, None)
-        hint = getattr(app, hint_attr, None)
-        if hint is not None:
-            hint.destroy()
-            setattr(app, hint_attr, None)
-        return
-
-    field = tk.Entry(
-        panel, bg="#222226", fg="#F4F4F5", insertbackground="#FFFFFF",
-        relief="flat", show="•", font=("Segoe UI", 9),
-    )
-    field.pack(fill="x", padx=9, pady=(8, 3), ipady=7)
-    field.focus_set()
-    setattr(app, entry_attr, field)
-
-    hint = tk.Label(
-        panel, text="Paste API key, then press Enter",
-        bg="#202024", fg="#A1A1AA", font=("Segoe UI", 7),
-    )
-    hint.pack(anchor="w", padx=9, pady=(0, 7))
-    setattr(app, hint_attr, hint)
-
-    def submit(_event=None):
-        key = field.get().strip()
-        if not key:
-            hint.configure(text="Paste your API key first.", fg="#EF4444")
+        def save(_event=None):
+            value = field.get().strip()
+            if not value:
+                set_status("Paste your API key above first.", "#EF4444")
+                field.focus_set()
+                return "break"
+            save_button.configure(state="disabled", text="Saving…")
+            try:
+                app.client._set_key(key_name, provider_label, value)
+                field.delete(0, "end")
+                field.configure(show="•")
+                dot.configure(fg="#22C55E")
+                set_status("Key saved securely. Checking provider…", "#22C55E")
+                app._refresh_models()
+            except ProviderError as exc:
+                set_status(str(exc), "#EF4444")
+            finally:
+                save_button.configure(state="normal", text="Save key")
             return "break"
-        if keyring is None:
-            hint.configure(text="Secure key storage is unavailable.", fg="#EF4444")
-            return "break"
-        try:
-            keyring.set_password(SERVICE, key_name, key)
-        except Exception as exc:
-            hint.configure(text=f"Could not save key: {exc}", fg="#EF4444")
-            return "break"
-        hint.configure(text=f"{provider_label} key saved. Loading models…", fg="#22C55E")
-        field.configure(state="disabled")
-        app._refresh_models()
-        return "break"
 
-    field.bind("<Return>", submit)
+        def clear():
+            try:
+                if keyring is None:
+                    raise ProviderError("Secure key storage is unavailable.")
+                keyring.delete_password(SERVICE, key_name)
+                dot.configure(fg="#A1A1AA")
+                set_status("Saved key removed.", "#EAB308")
+                app._refresh_models()
+            except keyring.errors.PasswordDeleteError if keyring else ProviderError:
+                set_status("No saved key was found.", "#EAB308")
+            except Exception as exc:
+                set_status(f"Could not clear key: {exc}", "#EF4444")
+
+        save_button.configure(command=save)
+        clear_button.configure(command=clear)
+        field.bind("<Return>", save)
+        setattr(app, "_provider_" + key_name.replace("-", "_"), {
+            "field": field, "status": status, "dot": dot,
+        })
+        return card
+
+    app._gemini_key_panel = add_card(
+        "Google AI Studio", "Gemini models · API key stored on this PC",
+        GEMINI_KEY_NAME, "Google AI Studio",
+    )
+    app._groq_key_panel = add_card(
+        "Groq", "Fast cloud models · API key stored on this PC",
+        GROQ_KEY_NAME, "Groq",
+    )
