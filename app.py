@@ -765,6 +765,41 @@ class NovaApp:
         tk.Label(github, text="Default repository (owner/name)", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
         tk.Entry(github, textvariable=github_repo, bg=COLORS["input"], fg=COLORS["text"],
                  insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 9), ipady=7)
+        tk.Label(github, text="Your repositories", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
+        repo_list = tk.Listbox(
+            github, height=4, bg=COLORS["input"], fg=COLORS["text"],
+            selectbackground=COLORS["accent"], selectforeground="#FFFFFF",
+            relief="flat", highlightthickness=0, exportselection=False,
+            font=("Segoe UI", 8),
+        )
+        repo_list.pack(fill="x", padx=14, pady=(4, 6))
+        repo_rows = []
+        def load_github_repositories():
+            def show_repositories(repositories):
+                repo_rows.clear()
+                repo_list.delete(0, "end")
+                for item in repositories:
+                    full_name = item.get("full_name")
+                    if not full_name:
+                        continue
+                    repo_rows.append(item)
+                    visibility = "private" if item.get("private") else "public"
+                    repo_list.insert("end", f"{full_name}  ·  {visibility}")
+                if not repo_rows:
+                    repo_list.insert("end", "No repositories were returned.")
+            self._run_integration_task(
+                "Loading GitHub repositories",
+                self.integrations.github_repositories,
+                show_repositories,
+            )
+        def select_github_repository(_event=None):
+            selected = repo_list.curselection()
+            if selected and selected[0] < len(repo_rows):
+                full_name = repo_rows[selected[0]].get("full_name", "")
+                github_repo.set(full_name)
+                self.integrations.set_setting("github_target_repo", full_name)
+        repo_list.bind("<<ListboxSelect>>", select_github_repository)
+        self._button(github, "Load my repositories", load_github_repositories).pack(anchor="w", padx=14, pady=(0, 8))
         github_actions = tk.Frame(github, bg=COLORS["panel"])
         github_actions.pack(fill="x", padx=14, pady=(0, 12))
         def connect_github():
