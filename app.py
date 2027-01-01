@@ -491,19 +491,25 @@ class NovaApp:
             self.status_label.config(text=f"Attached: {Path(path).name}")
 
     def _refresh_models(self):
+        self.status_label.config(text="Loading models…")
         def worker():
             try:
                 models = self.client.list_models()
                 self._model_names = models
-                self.root.after(0, lambda: self._update_model_combo(models))
-            except Exception:
-                pass
+                self.root.after(0, lambda m=models: self._update_model_combo(m))
+            except Exception as exc:
+                err = str(exc)
+                self.root.after(0, lambda e=err: self.status_label.config(text=f"Model error: {e[:60]}"))
         threading.Thread(target=worker, daemon=True).start()
 
     def _update_model_combo(self, models):
         self.model_combo["values"] = models
-        if models and self.model.get() not in models:
-            self.model.set(models[0])
+        if models:
+            if self.model.get() not in models:
+                self.model.set(models[0])
+            self.status_label.config(text=f"Ready ({len(models)} models)")
+        else:
+            self.status_label.config(text="No models found — check API key or Ollama")
 
     def _on_enter(self, event):
         if not (event.state & 0x1):
