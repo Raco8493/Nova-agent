@@ -15,11 +15,12 @@ from nova.computer_use import (ComputerUseError, capture_screen, build_messages,
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
-    "app": "#080D1C", "sidebar": "#0D1530", "panel": "#101B35",
-    "panel_alt": "#18254A", "input": "#0B1530", "border": "#26365F",
-    "text": "#F4F4F5", "muted": "#A1A1AA", "accent": "#7654FF",
-    "accent_hover": "#6342EB", "user_bubble": "#17264B",
-    "nova_bubble": "#0B1530", "green": "#22C55E", "red": "#EF4444",
+    # Flat, high-contrast palette inspired by ChatGPT's dark interface.
+    "app": "#000000", "sidebar": "#171717", "panel": "#212121",
+    "panel_alt": "#2A2A2A", "input": "#212121", "border": "#3A3A3A",
+    "text": "#ECECEC", "muted": "#A1A1AA", "accent": "#E5E5E5",
+    "accent_hover": "#FFFFFF", "user_bubble": "#2F2F2F",
+    "nova_bubble": "#000000", "green": "#22C55E", "red": "#EF4444",
     "yellow": "#EAB308",
 }
 
@@ -28,8 +29,8 @@ class NovaApp:
     def __init__(self, root):
         self.root = root
         self.root.title("NEXORA — AI Desktop Assistant")
-        self.root.geometry("1180x780")
-        self.root.minsize(820, 580)
+        self.root.geometry("1280x820")
+        self.root.minsize(900, 620)
         self.root.configure(bg=COLORS["app"])
         self.client = MultiProviderClient()
         self.integrations = IntegrationManager()
@@ -81,135 +82,136 @@ class NovaApp:
         active = COLORS["accent_hover"] if primary else COLORS["border"]
         return tk.Button(
             parent, text=text, command=command, bg=bg,
-            fg="#FFFFFF" if primary else COLORS["text"],
-            activebackground=active, activeforeground="#FFFFFF",
+            fg="#111111" if primary else COLORS["text"],
+            activebackground=active, activeforeground="#111111" if primary else "#FFFFFF",
             disabledforeground="#71717A", relief="flat", bd=0,
             padx=13, pady=9, cursor="hand2",
             font=("Segoe UI", 9, "bold" if primary else "normal"), **kwargs,
         )
 
     def _build(self):
+        # Main chat takes the flexible left area; the navigation rail sits on the right.
         self.root.grid_rowconfigure(0, weight=1)
-        self.root.grid_columnconfigure(1, weight=1)
+        self.root.grid_columnconfigure(0, weight=1)
+        self.root.grid_columnconfigure(1, weight=0)
 
         self.sidebar = tk.Frame(self.root, bg=COLORS["sidebar"], width=270)
-        self.sidebar.grid(row=0, column=0, sticky="nsew")
+        self.sidebar.grid(row=0, column=1, sticky="nsew")
         self.sidebar.grid_propagate(False)
 
+        # Fixed footer keeps model and connection controls available while browsing files.
+        footer = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
+        footer.pack(side="bottom", fill="x", padx=14, pady=(8, 14))
+        tk.Frame(footer, bg=COLORS["border"], height=1).pack(fill="x", pady=(0, 10))
+        tk.Label(
+            footer, text="MODEL", bg=COLORS["sidebar"], fg=COLORS["muted"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", pady=(0, 5))
+        self.model_entry = ttk.Combobox(
+            footer, textvariable=self.model, values=[DEFAULT_MODEL],
+            style="Nova.TCombobox", font=("Segoe UI", 9),
+        )
+        self.model_entry.pack(fill="x")
+        self.refresh_button = self._button(
+            footer, "↻  Refresh models", self._refresh_models,
+        )
+        self.refresh_button.pack(fill="x", pady=(6, 9))
+
+        connection = tk.Frame(footer, bg=COLORS["sidebar"])
+        connection.pack(fill="x", pady=(2, 4))
+        self.connection_dot = tk.Label(
+            connection, text="●", bg=COLORS["sidebar"],
+            fg=COLORS["yellow"], font=("Segoe UI", 9),
+        )
+        self.connection_dot.pack(side="left")
+        self.connection_label = tk.Label(
+            connection, text="Checking Ollama…", bg=COLORS["sidebar"],
+            fg=COLORS["muted"], font=("Segoe UI", 8),
+        )
+        self.connection_label.pack(side="left", padx=(7, 0))
+        tk.Label(
+            footer, text="Your files stay in your control.",
+            bg=COLORS["sidebar"], fg=COLORS["muted"],
+            font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(7, 0))
+
         brand = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
-        brand.pack(fill="x", padx=18, pady=(22, 20))
+        brand.pack(fill="x", padx=17, pady=(21, 17))
         tk.Label(
-            brand, text="✦", bg=COLORS["accent"], fg="#FFFFFF",
-            font=("Segoe UI Symbol", 15, "bold"), width=2, height=1,
-        ).pack(side="left", padx=(0, 10))
-        brand_text = tk.Frame(brand, bg=COLORS["sidebar"])
-        brand_text.pack(side="left")
-        tk.Label(
-            brand_text, text="NEXORA", bg=COLORS["sidebar"],
+            brand, text="NEXORA", bg=COLORS["sidebar"],
             fg=COLORS["text"], font=("Segoe UI", 15, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            brand_text, text="AI DESKTOP ASSISTANT", bg=COLORS["sidebar"],
+            brand, text="AI DESKTOP ASSISTANT", bg=COLORS["sidebar"],
             fg=COLORS["muted"], font=("Segoe UI", 7, "bold"),
         ).pack(anchor="w", pady=(2, 0))
 
-        self._sidebar_heading("WORKSPACE")
-        self._button(self.sidebar, "＋  Choose workspace", self._choose_workspace).pack(
-            fill="x", padx=14, pady=(7, 8)
+        self._button(
+            self.sidebar, "＋  New chat", self._new_chat, primary=True,
+        ).pack(fill="x", padx=12, pady=(0, 15), ipady=1)
+
+        self._sidebar_heading("TOOLS")
+        self._button(
+            self.sidebar, "▣  Computer Use", self._open_computer_use,
+        ).pack(fill="x", padx=10, pady=(6, 2))
+        self._button(
+            self.sidebar, "↗  Integrations", self._open_integrations,
+        ).pack(fill="x", padx=10, pady=2)
+        self._button(
+            self.sidebar, "⚙  Settings", self._open_settings,
+        ).pack(fill="x", padx=10, pady=2)
+        self._button(
+            self.sidebar, "＋  Attach image", self._attach_image,
+        ).pack(fill="x", padx=10, pady=2)
+        self._button(
+            self.sidebar, "▤  Choose workspace", self._choose_workspace,
+        ).pack(fill="x", padx=10, pady=(2, 9))
+
+        tk.Frame(self.sidebar, bg=COLORS["border"], height=1).pack(
+            fill="x", padx=15, pady=(8, 10)
         )
-        self._button(self.sidebar, "⚙  Settings", self._open_settings).pack(fill="x", padx=14, pady=3)
-        self._button(self.sidebar, "↗  Integrations", self._open_integrations).pack(fill="x", padx=14, pady=3)
-        self._button(self.sidebar, "▣  Computer Use", self._open_computer_use, primary=True).pack(fill="x", padx=14, pady=3)
-        self._button(self.sidebar, "＋  Attach image", self._attach_image).pack(fill="x", padx=14, pady=3)
+        self._sidebar_heading("WORKSPACE FILES")
         self.workspace_label = tk.Label(
             self.sidebar, text=self._short_path(self.workspace.root),
             bg=COLORS["sidebar"], fg=COLORS["muted"],
             font=("Segoe UI", 8), justify="left", anchor="w", wraplength=230,
         )
-        self.workspace_label.pack(fill="x", padx=17, pady=(0, 14))
+        self.workspace_label.pack(fill="x", padx=16, pady=(6, 7))
 
         files_header = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
-        files_header.pack(fill="x", padx=17, pady=(3, 6))
+        files_header.pack(fill="x", padx=15, pady=(0, 5))
         tk.Label(
-            files_header, text="Workspace files", bg=COLORS["sidebar"],
+            files_header, text="Files", bg=COLORS["sidebar"],
             fg=COLORS["text"], font=("Segoe UI", 9, "bold"),
         ).pack(side="left")
-        self._small_link(files_header, "Refresh", self._refresh_workspace_files).pack(side="right")
+        self._small_link(
+            files_header, "Refresh", self._refresh_workspace_files,
+        ).pack(side="right")
 
         files_frame = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
-        files_frame.pack(fill="both", expand=True, padx=12, pady=(0, 14))
+        files_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
         self.files_list = tk.Listbox(
             files_frame, bg=COLORS["sidebar"], fg=COLORS["muted"],
             selectbackground=COLORS["panel_alt"], selectforeground=COLORS["text"],
             highlightthickness=1, highlightbackground=COLORS["border"],
             highlightcolor=COLORS["accent"], relief="flat", bd=0,
-            activestyle="none", font=("Consolas", 8), height=10,
+            activestyle="none", font=("Consolas", 8), height=6,
         )
         self.files_list.pack(fill="both", expand=True)
         self.files_list.bind("<Double-Button-1>", self._open_selected_file)
 
-        self._sidebar_heading("MODEL")
-        model_frame = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
-        model_frame.pack(fill="x", padx=14, pady=(7, 7))
-        self.model_entry = ttk.Combobox(
-            model_frame, textvariable=self.model, values=[DEFAULT_MODEL],
-            style="Nova.TCombobox", font=("Segoe UI", 9),
-        )
-        self.model_entry.pack(fill="x")
-        self.refresh_button = self._button(
-            self.sidebar, "↻  Refresh models", self._refresh_models
-        )
-        self.refresh_button.pack(fill="x", padx=14, pady=(0, 12))
-
-        connection = tk.Frame(
-            self.sidebar, bg=COLORS["panel"], highlightthickness=1,
-            highlightbackground=COLORS["border"],
-        )
-        connection.pack(fill="x", padx=14, pady=(2, 12))
-        connection_inner = tk.Frame(connection, bg=COLORS["panel"])
-        connection_inner.pack(fill="x", padx=11, pady=10)
-        self.connection_dot = tk.Label(
-            connection_inner, text="●", bg=COLORS["panel"],
-            fg=COLORS["yellow"], font=("Segoe UI", 10),
-        )
-        self.connection_dot.pack(side="left")
-        self.connection_label = tk.Label(
-            connection_inner, text="Checking Ollama…", bg=COLORS["panel"],
-            fg=COLORS["muted"], font=("Segoe UI", 8),
-        )
-        self.connection_label.pack(side="left", padx=(7, 0))
-
-        safety = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
-        safety.pack(fill="x", side="bottom", padx=16, pady=16)
-        tk.Frame(safety, bg=COLORS["border"], height=1).pack(fill="x", pady=(0, 11))
-        tk.Label(
-            safety, text="🔒  YOUR FILES STAY IN YOUR CONTROL",
-            bg=COLORS["sidebar"], fg=COLORS["muted"],
-            font=("Segoe UI", 7, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            safety, text="NEXORA asks for your approval before writing or changing files.",
-            bg=COLORS["sidebar"], fg=COLORS["muted"], font=("Segoe UI", 8),
-            wraplength=225, justify="left",
-        ).pack(anchor="w", pady=(5, 0))
-
+        # Chat header is deliberately quiet, like the reference interface.
         main = tk.Frame(self.root, bg=COLORS["app"])
-        main.grid(row=0, column=1, sticky="nsew")
+        main.grid(row=0, column=0, sticky="nsew")
         main.grid_rowconfigure(1, weight=1)
         main.grid_columnconfigure(0, weight=1)
 
         header = tk.Frame(main, bg=COLORS["app"])
-        header.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 12))
-        title_area = tk.Frame(header, bg=COLORS["app"])
-        title_area.pack(side="left")
+        header.grid(row=0, column=0, sticky="ew", padx=30, pady=(17, 8))
         tk.Label(
-            title_area, text="NEXORA", bg=COLORS["app"], fg=COLORS["text"],
-            font=("Segoe UI", 17, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            title_area, text="Your AI desktop workspace",
-            bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(2, 0))
+            header, text="NEXORA", bg=COLORS["app"], fg=COLORS["text"],
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side="left")
         self.status = tk.Label(
             header, text="Ready", bg=COLORS["app"], fg=COLORS["muted"],
             font=("Segoe UI", 9),
@@ -217,7 +219,7 @@ class NovaApp:
         self.status.pack(side="right", anchor="center")
 
         chat_area = tk.Frame(main, bg=COLORS["app"])
-        chat_area.grid(row=1, column=0, sticky="nsew", padx=(22, 14), pady=(0, 8))
+        chat_area.grid(row=1, column=0, sticky="nsew", padx=34, pady=(0, 8))
         chat_area.grid_rowconfigure(0, weight=1)
         chat_area.grid_columnconfigure(0, weight=1)
         self.chat_canvas = tk.Canvas(
@@ -239,41 +241,59 @@ class NovaApp:
         self.chat_canvas.bind("<MouseWheel>", self._on_mousewheel)
         self.chat.bind("<MouseWheel>", self._on_mousewheel)
 
+        # Wide, understated composer anchored to the bottom of the chat area.
         composer_outer = tk.Frame(main, bg=COLORS["app"])
-        composer_outer.grid(row=2, column=0, sticky="ew", padx=26, pady=(5, 12))
+        composer_outer.grid(
+            row=2, column=0, sticky="ew", padx=76, pady=(7, 8),
+        )
         composer_outer.grid_columnconfigure(0, weight=1)
         composer = tk.Frame(
             composer_outer, bg=COLORS["input"], highlightthickness=1,
             highlightbackground=COLORS["border"],
         )
         composer.grid(row=0, column=0, sticky="ew")
-        composer.grid_columnconfigure(0, weight=1)
+        composer.grid_columnconfigure(1, weight=1)
+
+        self.attach_button = tk.Button(
+            composer, text="+", command=self._attach_image,
+            bg=COLORS["input"], fg=COLORS["muted"],
+            activebackground=COLORS["panel_alt"], activeforeground=COLORS["text"],
+            relief="flat", bd=0, font=("Segoe UI", 18), width=2,
+            cursor="hand2",
+        )
+        self.attach_button.grid(row=0, column=0, padx=(8, 2), pady=7)
         self.input = tk.Text(
-            composer, height=4, wrap="word", undo=True,
+            composer, height=2, wrap="word", undo=True,
             bg=COLORS["input"], fg=COLORS["text"],
             insertbackground=COLORS["text"], selectbackground=COLORS["accent"],
-            relief="flat", bd=0, padx=14, pady=12, font=("Segoe UI", 10),
+            relief="flat", bd=0, padx=8, pady=10, font=("Segoe UI", 10),
         )
-        self.input.grid(row=0, column=0, sticky="nsew", padx=(2, 0), pady=2)
+        self.input.grid(row=0, column=1, sticky="nsew", padx=2, pady=3)
         self.input.insert("1.0", "Message NEXORA…")
         self.input.configure(fg=COLORS["muted"])
         self.input.bind("<FocusIn>", self._clear_placeholder)
         self.input.bind("<Return>", self._enter_to_send)
         self.input.bind("<Shift-Return>", self._newline)
         self.input.bind("<Control-Return>", self._send_event)
-        self.send_button = self._button(
-            composer, "Send  ➤", self._send, primary=True,
+        self.send_button = tk.Button(
+            composer, text="↑", command=self._send,
+            bg="#F4F4F4", fg="#111111",
+            activebackground="#FFFFFF", activeforeground="#111111",
+            disabledforeground="#737373", relief="flat", bd=0,
+            font=("Segoe UI", 13, "bold"), width=3, height=1,
+            cursor="hand2",
         )
-        self.send_button.grid(row=0, column=1, padx=9, pady=9, sticky="se")
+        self.send_button.grid(row=0, column=2, padx=8, pady=7, sticky="e")
         tk.Label(
             composer_outer,
-            text="Enter to send  ·  Shift+Enter for a new line  ·  Groq cloud or Ollama local",
-            bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 8),
-        ).grid(row=1, column=0, sticky="w", pady=(7, 0))
+            text="NEXORA can make mistakes. Review proposed changes before approving them.",
+            bg=COLORS["app"], fg=COLORS["muted"],
+            font=("Segoe UI", 8),
+        ).grid(row=1, column=0, pady=(6, 0))
 
         self._append(
             "NEXORA",
-            "Ready. Describe a coding task and I can inspect your workspace and propose file changes.",
+            "Hi! What would you like to work on?",
             "nova",
         )
         self._append(
@@ -281,6 +301,21 @@ class NovaApp:
             "NEXORA can list and read workspace files. Every file write requires your approval. Terminal and administrator access are not enabled.",
             "system",
         )
+
+    def _new_chat(self):
+        if self.busy:
+            messagebox.showinfo(
+                "NEXORA", "Wait for the current task to finish before starting a new chat.",
+                parent=self.root,
+            )
+            return
+        for child in self.chat.winfo_children():
+            child.destroy()
+        self.attachments.clear()
+        self.input.delete("1.0", "end")
+        self.input.insert("1.0", "Message NEXORA…")
+        self.input.configure(fg=COLORS["muted"])
+        self._append("NEXORA", "Hi! What would you like to work on?", "nova")
 
     def _sidebar_heading(self, text):
         tk.Label(
@@ -330,42 +365,47 @@ class NovaApp:
         is_user = tag == "user"
         is_system = tag == "system"
         row = tk.Frame(self.chat, bg=COLORS["app"])
-        row.pack(fill="x", padx=12, pady=(7, 5))
-        bubble_bg = COLORS["user_bubble"] if is_user else (
-            COLORS["panel"] if not is_system else COLORS["app"]
-        )
+        row.pack(fill="x", padx=10, pady=(13, 9))
+
+        bubble_bg = COLORS["user_bubble"] if is_user else COLORS["app"]
         bubble = tk.Frame(
             row, bg=bubble_bg,
-            highlightthickness=1 if not is_system else 0,
+            highlightthickness=1 if is_user else 0,
             highlightbackground=COLORS["border"],
         )
         bubble.pack(
             side="right" if is_user else "left",
             anchor="e" if is_user else "w",
-            padx=(55, 0) if is_user else (0, 55),
-            fill="x" if is_system else "none",
+            padx=(75, 0) if is_user else (0, 75),
+            pady=2,
         )
-        heading = tk.Frame(bubble, bg=bubble_bg)
-        heading.pack(fill="x", padx=13, pady=(10, 3))
-        label_color = COLORS["accent"] if is_user else (
-            COLORS["yellow"] if is_system else COLORS["text"]
-        )
-        display_name = "YOU" if is_user else ("NOTICE" if is_system else "✦  NEXORA")
-        tk.Label(
-            heading, text=display_name, bg=bubble_bg, fg=label_color,
-            font=("Segoe UI", 8, "bold"),
-        ).pack(side="left")
+
+        if not is_user:
+            heading = tk.Frame(bubble, bg=bubble_bg)
+            heading.pack(fill="x", padx=0, pady=(0, 5))
+            display_name = "NOTICE" if is_system else "✦  NEXORA"
+            label_color = COLORS["muted"] if is_system else COLORS["text"]
+            tk.Label(
+                heading, text=display_name, bg=bubble_bg, fg=label_color,
+                font=("Segoe UI", 8, "bold"),
+            ).pack(side="left")
+
+        canvas_width = max(420, self.chat_canvas.winfo_width())
+        text_width = max(44, min(90, int((canvas_width - 190) / 8.2)))
         body = tk.Text(
             bubble, wrap="word",
-            bg=bubble_bg, fg=COLORS["muted"] if is_system else COLORS["text"],
-            relief="flat", bd=0, padx=13, pady=1,
-            font=("Segoe UI", 9), cursor="arrow",
-            height=max(1, min(18, text.count("\n") + 1)),
-            width=76, state="normal",
+            bg=bubble_bg,
+            fg=COLORS["muted"] if is_system else COLORS["text"],
+            relief="flat", bd=0,
+            padx=13 if is_user else 0,
+            pady=9 if is_user else 1,
+            font=("Segoe UI", 10), cursor="arrow",
+            height=max(1, min(22, str(text).count("\n") + 1)),
+            width=text_width, state="normal",
         )
         self._insert_formatted_text(body, str(text))
         body.configure(state="disabled")
-        body.pack(fill="x", padx=0, pady=(1, 11))
+        body.pack(fill="x", padx=0, pady=(0, 0))
         body.bind("<MouseWheel>", self._on_mousewheel)
         self.root.update_idletasks()
         self.chat_canvas.configure(scrollregion=self.chat_canvas.bbox("all"))
@@ -373,13 +413,13 @@ class NovaApp:
 
     def _insert_formatted_text(self, widget, text):
         widget.tag_configure(
-            "code", background="#151519", foreground="#C4B5FD",
+            "code", background="#202020", foreground="#E5E5E5",
             font=("Consolas", 9), lmargin1=10, lmargin2=10,
             rmargin=10, spacing1=4, spacing3=4,
         )
         widget.tag_configure(
-            "inline_code", background="#26365F",
-            foreground="#C4B5FD", font=("Consolas", 9),
+            "inline_code", background="#303030",
+            foreground="#E5E5E5", font=("Consolas", 9),
         )
         in_code = False
         for line in text.splitlines(keepends=True):
