@@ -558,7 +558,7 @@ class NovaApp:
             try:
                 answer["approved"] = messagebox.askyesno(
                     "Approve application launch",
-                    f"NEXORA wants to open {app_name}:\\n\\n{executable}\\n\\nAllow this action?",
+                    f"NEXORA wants to open {app_name}:\n\n{executable}\n\nAllow this action?",
                     parent=self.root,
                 )
             finally:
