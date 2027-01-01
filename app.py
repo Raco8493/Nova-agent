@@ -563,9 +563,15 @@ class NovaApp:
 
         def task():
             try:
+                image_payloads = []
+                for image_path in self.attachments:
+                    raw = Path(image_path).read_bytes()
+                    mime = mimetypes.guess_type(image_path)[0] or "image/png"
+                    image_payloads.append({"mime": mime, "data": base64.b64encode(raw).decode("ascii")})
                 answer = run_task(
                     self.client, self.workspace, model, prompt,
                     self._approve_write, status=self._set_status,
+                    images=image_payloads,
                 )
             except (OllamaError, ProviderError, AgentError) as exc:
                 answer = f"Error: {exc}"
@@ -576,6 +582,7 @@ class NovaApp:
                 self._append("NEXORA", answer, "nova")
                 self.status.configure(text="Ready")
                 self.busy = False
+                self.attachments.clear()
                 self.send_button.configure(state="normal", text="Send  ➤")
                 self.refresh_button.configure(state="normal")
             self.root.after(0, finish)
