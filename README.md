@@ -27,19 +27,19 @@ A local-first Windows AI desktop assistant powered by Ollama, with optional clou
 5. Start the app with `python .\\app.py`.
 
 ## Computer Use
-Open **Computer Use** in the sidebar, describe a desktop task, and choose an image-capable vision model such as `qwen2.5vl:3b` (install it with `ollama pull qwen2.5vl:3b`). NEXORA captures the visible screen for that task, proposes a small number of basic UI actions, and asks for approval before every click, keystroke, scroll, or text entry. You can stop at any time; moving the mouse to the top-left corner triggers PyAutoGUI's emergency stop.
+Open **Computer Use** in the sidebar and describe a desktop task. If you have connected a Groq key, choose `groq:qwen/qwen3.8-27b` for image understanding; it supports image inputs. Otherwise install the local vision model with `ollama pull qwen2.5vl:3b` and choose `qwen2.5vl:3b`. NEXORA captures the visible screen for that task and asks for approval before each click, double-click, right-click, keystroke, scroll, or text entry. It supports common navigation shortcuts and up to 20 approved steps per task. You can stop at any time; closing the Computer Use window also stops the task, and moving the mouse to the top-left corner triggers PyAutoGUI's emergency stop.
 
 Computer Use is deliberately limited: no terminal or shell, no arbitrary commands, no administrator prompts, no hidden/background control, and no automated password, payment, banking, recovery-code, security-setting, or account-deletion workflows. Do not use it on pages containing passwords or financial details. Screen images are sent to the selected model for analysis.
 
 ## Connect GitHub
-1. Create a GitHub OAuth App in your GitHub developer settings. NEXORA must have its own OAuth Client ID; ChatGPT's GitHub connection is isolated and its access token cannot be copied into another app.
-2. Enable **Device Flow** for the OAuth App.
-3. Copy its Client ID into NEXORA → Integrations → GitHub.
-4. Set a target repository using `owner/repository`.
-5. Choose **Connect GitHub**, open the official GitHub authorization page, and enter the one-time code shown by NEXORA.
+1. In NEXORA → Integrations → GitHub, choose **Create / manage OAuth App** to open GitHub's Developer settings.
+2. Create an OAuth App for NEXORA and enable **Device Flow**.
+3. Copy the app's Client ID into NEXORA. This is a one-time setup; ChatGPT's connected GitHub session is separate and its access token cannot be reused by another app.
+4. Choose **Connect GitHub**. NEXORA opens GitHub's official authorization page and displays a one-time code.
+5. Approve NEXORA on GitHub, then choose your target repository from the list NEXORA loads.
 6. Select a workspace file and choose **Push selected file**. NEXORA asks for confirmation before creating a commit.
 
-The current OAuth configuration requests the `repo` scope to support private repositories. This scope is broad and can grant access to private repositories available to the authorizing account. Only connect an OAuth App you trust. A future GitHub App installation flow with per-repository selection would provide narrower permissions.
+The OAuth flow requests `repo` for private-repository support and `offline_access` for refreshable, expiring sessions. The `repo` permission is broad: selecting one default repository does not limit the token to that repository. Only authorize an app you trust. A GitHub App with per-repository installation permissions would provide narrower access.
 
 ## Connect Gmail
 1. Open Google Cloud Console and create or select a project.

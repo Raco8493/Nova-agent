@@ -631,13 +631,26 @@ class NovaApp:
         task_entry.insert(0, "Open the website and find the settings page")
         tk.Label(win, text="Vision model (must support images)", bg=COLORS["app"],
                  fg=COLORS["text"]).pack(anchor="w", padx=22)
-        model_var = tk.StringVar(value="qwen2.5vl:3b")
-        model_entry = tk.Entry(win, textvariable=model_var, bg=COLORS["input"],
-                               fg=COLORS["text"], insertbackground=COLORS["text"],
-                               relief="flat")
-        model_entry.pack(fill="x", padx=22, pady=(5, 12), ipady=8)
-        tk.Label(win, text="Install the model first with Ollama: ollama pull qwen2.5vl:3b",
-                 bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 8)).pack(anchor="w", padx=22)
+        selected_model = self.model.get().strip()
+        preferred_vision_model = (
+            "groq:qwen/qwen3.8-27b"
+            if selected_model == "groq:qwen/qwen3.8-27b"
+            else "qwen2.5vl:3b"
+        )
+        model_var = tk.StringVar(value=preferred_vision_model)
+        model_entry = ttk.Combobox(
+            win, textvariable=model_var,
+            values=["groq:qwen/qwen3.8-27b", "qwen2.5vl:3b"],
+            style="Nova.TCombobox", font=("Segoe UI", 9),
+        )
+        model_entry.pack(fill="x", padx=22, pady=(5, 8))
+        tk.Label(
+            win,
+            text="Cloud: groq:qwen/qwen3.8-27b (requires your saved Groq key).  "
+                 "Local: qwen2.5vl:3b (download with: ollama pull qwen2.5vl:3b).",
+            bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 8),
+            wraplength=560, justify="left",
+        ).pack(anchor="w", padx=22)
         output = tk.Text(win, height=10, bg=COLORS["input"], fg=COLORS["muted"],
                          relief="flat", wrap="word", state="disabled")
         output.pack(fill="both", expand=True, padx=22, pady=12)
@@ -681,8 +694,9 @@ class NovaApp:
             log("Computer Use started. Screen capture is active only for this task.")
             def worker():
                 messages = None
+                max_rounds = 20
                 try:
-                    for round_no in range(8):
+                    for round_no in range(max_rounds):
                         if self._computer_stop_event.is_set():
                             break
                         screen = capture_screen()
@@ -698,7 +712,7 @@ class NovaApp:
                             })
                         raw = self.client.chat(messages, model=vision_model, json_mode=True)
                         plan = parse_plan(raw)
-                        log(plan["message"] or f"Analyzed screen (step {round_no + 1}/8).")
+                        log(plan["message"] or f"Analyzed screen (step {round_no + 1}/{max_rounds}).")
                         actions = plan["actions"]
                         if plan["done"] or not actions:
                             log("Task finished.")
@@ -727,7 +741,7 @@ class NovaApp:
                         if self._computer_stop_event.is_set():
                             break
                     else:
-                        log("Reached the 8-step limit. Start a new task to continue.")
+                        log(f"Reached the {max_rounds}-step limit. Start a new task to continue.")
                 except Exception as exc:
                     log("Computer Use stopped: " + str(exc))
                 finally:
@@ -744,7 +758,14 @@ class NovaApp:
         stop_button = self._button(buttons, "Stop", stop)
         stop_button.configure(state="disabled")
         stop_button.pack(side="left", padx=8)
-        self._button(buttons, "Close", win.destroy).pack(side="right")
+        def close_window():
+            active_stop = getattr(self, "_computer_stop_event", None)
+            if active_stop:
+                active_stop.set()
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", close_window)
+        self._button(buttons, "Close", close_window).pack(side="right")
 
     def _integration_card(self, parent, title, subtitle):
         card = tk.Frame(parent, bg=COLORS["panel"], highlightthickness=1,
@@ -801,13 +822,51 @@ class NovaApp:
                  wraplength=620).pack(anchor="w", padx=22, pady=(0, 12))
 
         github = self._integration_card(
-            body, "GitHub", "Connect with a GitHub OAuth App. Device Flow must be enabled in that app's settings."
+            body, "GitHub",
+            "Sign in with GitHub in your browser, then choose the repository NEXORA should use."
         )
         github_id = tk.StringVar(value=self.integrations.get_setting("github_client_id", ""))
         github_repo = tk.StringVar(value=self.integrations.get_setting("github_target_repo", ""))
-        tk.Label(github, text="OAuth App Client ID", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
-        tk.Entry(github, textvariable=github_id, bg=COLORS["input"], fg=COLORS["text"],
-                 insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 8), ipady=7)
+        tk.Label(
+            github, text="NEXORA OAuth App Client ID (one-time setup)",
+            bg=COLORS["panel"], fg=COLORS["muted"],
+        ).pack(anchor="w", padx=14)
+        tk.Entry(
+            github, textvariable=github_id, bg=COLORS["input"], fg=COLORS["text"],
+            insertbackground=COLORS["text"], relief="flat",
+        ).pack(fill="x", padx=14, pady=(4, 7), ipady=7)
+
+        def open_github_developer_settings():
+            import webbrowser
+            webbrowser.open("https://github.com/settings/developers")
+
+        setup_row = tk.Frame(github, bg=COLORS["panel"])
+        setup_row.pack(fill="x", padx=14, pady=(0, 7))
+        self._button(
+            setup_row, "Create / manage OAuth App",
+            open_github_developer_settings,
+        ).pack(side="left")
+        tk.Label(
+            github,
+            text=(
+                "Create the app once, enable Device Flow, and paste its Client ID above. "
+                "NEXORA then opens GitHub's official authorization page; you never enter "
+                "your GitHub password inside NEXORA. ChatGPT's separate GitHub connection "
+                "cannot be reused by another desktop app."
+            ),
+            bg=COLORS["panel"], fg=COLORS["muted"], wraplength=570,
+            justify="left", font=("Segoe UI", 8),
+        ).pack(anchor="w", padx=14, pady=(0, 9))
+        tk.Label(
+            github,
+            text=(
+                "Permission note: this OAuth App currently requests repo access. "
+                "Choosing a default repository does not narrow the token's access to "
+                "other repositories you authorize."
+            ),
+            bg=COLORS["panel"], fg=COLORS["yellow"], wraplength=570,
+            justify="left", font=("Segoe UI", 8),
+        ).pack(anchor="w", padx=14, pady=(0, 9))
         tk.Label(github, text="Default repository (owner/name)", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
         tk.Entry(github, textvariable=github_repo, bg=COLORS["input"], fg=COLORS["text"],
                  insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 9), ipady=7)
@@ -874,13 +933,23 @@ class NovaApp:
                     tk.Label(code_win, text="Keep this code private. NEXORA will finish connecting after you approve it.",
                              bg=COLORS["app"], fg=COLORS["muted"], wraplength=360).pack(padx=22, pady=10)
                     code_win.update_idletasks()
+                    # Open GitHub's official device page after showing the one-time code.
+                    webbrowser.open(flow.get("verification_uri", "https://github.com/login/device"))
+
+                    def github_connected(user):
+                        if code_win.winfo_exists():
+                            code_win.destroy()
+                        messagebox.showinfo(
+                            "GitHub connected",
+                            "Connected as " + user.get("login", "GitHub user") + ".",
+                            parent=win,
+                        )
+                        load_github_repositories()
+
                     self._run_integration_task(
                         "Waiting for GitHub authorization",
                         lambda: self.integrations.complete_github_device_flow(flow),
-                        lambda user: (code_win.destroy(),
-                            messagebox.showinfo("GitHub connected",
-                                "Connected as " + user.get("login", "GitHub user") + ".",
-                                parent=win))
+                        github_connected,
                     )
                 self.root.after(0, show_code)
             self._run_integration_task("Starting GitHub sign-in", begin)

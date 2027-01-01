@@ -43,5 +43,22 @@ class OllamaClient:
                     if item.get("done"):
                         break
                 return "".join(full)
+        except requests.HTTPError as exc:
+            response = exc.response
+            status = response.status_code if response is not None else "unknown"
+            details = ""
+            if response is not None:
+                try:
+                    details = str(response.json().get("error", "")).strip()
+                except (ValueError, AttributeError):
+                    details = ""
+            if status == 404:
+                raise OllamaError(
+                    f"Local Ollama model '{model}' was not found. "
+                    f"Install it with: ollama pull {model} "
+                    "or choose the Groq vision model in Computer Use."
+                ) from exc
+            suffix = f" {details}" if details else ""
+            raise OllamaError(f"Ollama returned HTTP {status}.{suffix}") from exc
         except requests.RequestException as exc:
             raise OllamaError(f"Ollama request failed: {exc}") from exc

@@ -41,6 +41,24 @@ class IntegrationTests(unittest.TestCase):
             manager.set_setting("github_target_repo", "owner/private-repo")
             self.assertEqual(manager.github_target_repo(), "owner/private-repo")
 
+    def test_github_device_flow_requests_refreshable_token(self):
+        from unittest.mock import patch, Mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            manager = IntegrationManager(Path(folder) / "integrations.json")
+            response = Mock()
+            response.raise_for_status.return_value = None
+            response.json.return_value = {
+                "device_code": "device-code",
+                "user_code": "ABCD-EFGH",
+            }
+            with patch("nova.integrations.requests.post", return_value=response) as post:
+                manager.begin_github_device_flow("client-id")
+            requested_scope = post.call_args.kwargs["data"]["scope"]
+            self.assertIn("repo", requested_scope.split())
+            self.assertIn("read:user", requested_scope.split())
+            self.assertIn("offline_access", requested_scope.split())
+
     def test_settings_persist_without_credentials(self):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder) / "integrations.json"

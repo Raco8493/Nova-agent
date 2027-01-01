@@ -33,6 +33,42 @@ class ComputerUseTests(unittest.TestCase):
                 with self.assertRaises(ComputerUseError):
                     validate_action({"type": "press", "key": key}, 100, 100)
 
+    def test_click_supports_right_click_and_double_click(self):
+        self.assertEqual(
+            validate_action(
+                {"type": "click", "x": 20, "y": 30, "button": "right"},
+                100, 100,
+            ),
+            {"type": "click", "x": 20, "y": 30, "button": "right"},
+        )
+        self.assertEqual(
+            validate_action(
+                {"type": "click", "x": 20, "y": 30, "clicks": 2},
+                100, 100,
+            ),
+            {"type": "click", "x": 20, "y": 30, "clicks": 2},
+        )
+        for action in (
+            {"type": "click", "x": 20, "y": 30, "button": "middle"},
+            {"type": "click", "x": 20, "y": 30, "clicks": 3},
+            {"type": "click", "x": 20, "y": 30, "button": "right", "clicks": 2},
+        ):
+            with self.subTest(action=action):
+                with self.assertRaises(ComputerUseError):
+                    validate_action(action, 100, 100)
+
+    def test_navigation_shortcuts_are_allowlisted_but_system_run_is_not(self):
+        for key in ("ctrl+a", "ctrl+f", "ctrl+s", "win+e", "win+d", "f5", "alt+left"):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    validate_action({"type": "press", "key": key}, 100, 100)["key"],
+                    key,
+                )
+        for key in ("win+r", "ctrl+alt+delete", "alt+f4", "powershell"):
+            with self.subTest(key=key):
+                with self.assertRaises(ComputerUseError):
+                    validate_action({"type": "press", "key": key}, 100, 100)
+
     def test_text_and_scroll_are_bounded(self):
         self.assertEqual(
             validate_action({"type": "type", "text": "hello"}, 100, 100)["text"],
