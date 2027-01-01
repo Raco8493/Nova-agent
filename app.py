@@ -338,14 +338,14 @@ class NovaApp:
         body = tk.Text(
             bubble, wrap="word",
             bg=bubble_bg, fg=COLORS["muted"] if is_system else COLORS["text"],
-            relief="flat", bd=0, padx=13, pady=(1, 11),
+            relief="flat", bd=0, padx=13, pady=1,
             font=("Segoe UI", 9), cursor="arrow",
             height=max(1, min(18, text.count("\n") + 1)),
             width=76, state="normal",
         )
         self._insert_formatted_text(body, str(text))
         body.configure(state="disabled")
-        body.pack(fill="x", padx=0)
+        body.pack(fill="x", padx=0, pady=(1, 11))
         body.bind("<MouseWheel>", self._on_mousewheel)
         self.root.update_idletasks()
         self.chat_canvas.configure(scrollregion=self.chat_canvas.bbox("all"))
