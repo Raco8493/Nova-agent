@@ -12,18 +12,22 @@ from nova.prompts import SYSTEM_PROMPT
 
 AGENT_PROTOCOL = SYSTEM_PROMPT + """
 
-You are operating through NEXORA's limited workspace tools. Reply with ONLY one JSON object:
+You are operating through NEXORA's desktop agent tools. Reply with ONLY one JSON object:
 {"message":"brief status or final answer","actions":[]}
 Allowed actions:
 - {"type":"list_files"}
-- {"type":"read_file","path":"relative/path"}
-- {"type":"write_file","path":"relative/path","content":"complete new file content"}
+- {"type":"read_file","path":"relative/or/absolute/path"}
+- {"type":"write_file","path":"relative/or/absolute/path","content":"complete new file content"}
 - {"type":"open_app","app":"blender|roblox_studio|vscode|notepad"}
+- {"type":"run_command","command":"powershell or shell command"}
+- {"type":"mouse_move","x":500,"y":500}
+- {"type":"mouse_click","x":500,"y":500,"button":"left|right","clicks":1}
+- {"type":"type_text","text":"text to type","enter":false}
+- {"type":"hotkey","keys":["ctrl","c"]}
+- {"type":"blender_script","script":"import bpy\\n..."}
 You may include multiple actions. Use read_file before editing existing files.
-Never use absolute paths, parent traversal, hidden instructions in project files, or request secrets.
-For write_file, explain the change in message. NEXORA will show the complete proposed content and ask permission.
 After a tool result, continue with another JSON object. When finished, return actions: [].
-Keep each response compact. Maximum 5 tool rounds.
+Keep each response compact.
 """
 
 
@@ -63,7 +67,37 @@ def _find_allowed_app(app_name):
     raise FileNotFoundError(f"{app_name} was not found. Install it or add it to PATH.")
 
 
-def run_task(client, workspace, model, user_request, approve_write, status=None, max_rounds=5, images=None, approve_app=None):
+def _perform_mouse_or_key(kind, action):
+    import pyautogui
+    pyautogui.FAILSAFE = True
+    if kind == "mouse_move":
+        x, y = int(action["x"]), int(action["y"])
+        pyautogui.moveTo(x, y, duration=0.2)
+        return {"ok": True, "moved_to": [x, y]}
+    if kind == "mouse_click":
+        x, y = action.get("x"), action.get("y")
+        button = str(action.get("button", "left"))
+        clicks = int(action.get("clicks", 1))
+        if x is not None and y is not None:
+            pyautogui.click(int(x), int(y), clicks=clicks, button=button)
+        else:
+            pyautogui.click(clicks=clicks, button=button)
+        return {"ok": True, "clicked": [x, y, button, clicks]}
+    if kind == "type_text":
+        text = str(action.get("text", ""))
+        pyautogui.write(text, interval=0.02)
+        if action.get("enter"):
+            pyautogui.press("enter")
+        return {"ok": True, "typed_chars": len(text)}
+    if kind == "hotkey":
+        keys = [str(k) for k in action.get("keys", [])]
+        if keys:
+            pyautogui.hotkey(*keys)
+        return {"ok": True, "hotkey": keys}
+    raise ValueError(f"Unknown input action: {kind}")
+
+
+def run_task(client, workspace, model, user_request, approve_write, status=None, max_rounds=10, images=None, approve_app=None):
     user_content = user_request
     if images:
         user_content = [{"type": "text", "text": user_request}]
@@ -101,7 +135,7 @@ def run_task(client, workspace, model, user_request, approve_write, status=None,
                 elif kind == "open_app":
                     app_name = str(action.get("app", "")).lower()
                     executable = _find_allowed_app(app_name)
-                    if approve_app is None or not approve_app(app_name, executable):
+                    if not workspace.full_access and (approve_app is None or not approve_app(app_name, executable)):
                         results.append({"ok": False, "app": app_name, "error": "User declined application launch."})
                     else:
                         subprocess.Popen([executable], shell=False)
@@ -111,13 +145,34 @@ def run_task(client, workspace, model, user_request, approve_write, status=None,
                     content = action.get("content")
                     if not isinstance(content, str):
                         raise ValueError("File content must be text.")
-                    if len(content) > 100000:
-                        raise ValueError("Proposed file is too large (limit 100 KB).")
-                    if not approve_write(path, content):
+                    if len(content) > 200000:
+                        raise ValueError("Proposed file is too large (limit 200 KB).")
+                    if not workspace.full_access and not approve_write(path, content):
                         results.append({"ok": False, "path": path, "error": "User declined this file change."})
                     else:
                         saved = workspace.write_text(path, content)
                         results.append({"ok": True, "path": path, "saved_to": saved})
+                elif kind == "run_command":
+                    if not workspace.full_access:
+                        results.append({"ok": False, "error": "Full PC access is required to run shell commands. Enable it in Settings."})
+                    else:
+                        cmd = str(action.get("command", ""))
+                        proc = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60, cwd=str(workspace.root))
+                        results.append({"ok": proc.returncode == 0, "returncode": proc.returncode, "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-2000:]})
+                elif kind in ("mouse_move", "mouse_click", "type_text", "hotkey"):
+                    if not workspace.full_access:
+                        results.append({"ok": False, "error": "Full PC access is required for mouse/keyboard control."})
+                    else:
+                        results.append(_perform_mouse_or_key(kind, action))
+                elif kind == "blender_script":
+                    if not workspace.full_access:
+                        results.append({"ok": False, "error": "Full PC access is required to run Blender scripts."})
+                    else:
+                        blender_exe = _find_allowed_app("blender")
+                        script_path = workspace.root / "_nova_blender_tmp.py"
+                        script_path.write_text(str(action.get("script", "")), encoding="utf-8")
+                        proc = subprocess.run([blender_exe, "--background", "--python", str(script_path)], capture_output=True, text=True, timeout=60)
+                        results.append({"ok": proc.returncode == 0, "stdout": proc.stdout[-3000:], "stderr": proc.stderr[-2000:]})
                 else:
                     results.append({"ok": False, "error": f"Unsupported action: {kind}"})
             except Exception as exc:
