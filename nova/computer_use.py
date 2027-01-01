@@ -55,8 +55,10 @@ def capture_screen(max_width=1280):
         return {
             "mime": "image/jpeg",
             "data": base64.b64encode(buffer.getvalue()).decode("ascii"),
-            "width": original_size[0],
-            "height": original_size[1],
+            "width": shot.width,
+            "height": shot.height,
+            "screen_width": original_size[0],
+            "screen_height": original_size[1],
         }
     except Exception as exc:
         raise ComputerUseError(f"Could not capture the screen: {exc}") from exc
@@ -124,6 +126,17 @@ def validate_action(action, screen_width, screen_height):
     if kind == "finish":
         return {"type": "finish"}
     raise ComputerUseError("Unsupported computer action.")
+
+
+def scale_to_screen(action, screen):
+    """Convert screenshot-image coordinates to original desktop coordinates."""
+    result = dict(action)
+    scale_x = screen["screen_width"] / screen["width"]
+    scale_y = screen["screen_height"] / screen["height"]
+    if result["type"] in ("click", "scroll"):
+        result["x"] = min(screen["screen_width"] - 1, round(result["x"] * scale_x))
+        result["y"] = min(screen["screen_height"] - 1, round(result["y"] * scale_y))
+    return result
 
 
 def action_description(action):
