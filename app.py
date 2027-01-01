@@ -372,20 +372,58 @@ class NovaApp:
             self._prompt_api_key(first_run=True)
 
     def _prompt_api_key(self, first_run=False):
+        win = tk.Toplevel(self.root)
+        win.title("API Key Setup")
+        win.geometry("460x210")
+        win.configure(bg=COLORS["app"])
+        win.transient(self.root)
+        win.grab_set()
+
         msg = (
             "Welcome to NOVA! Enter your own Groq API key (gsk_...) to get started.\n"
-            "Your key is stored securely in Windows Credential Manager and never shared."
+            "Your key is stored locally in Windows Credential Manager."
             if first_run
             else "Enter your Groq API key (gsk_...):"
         )
-        key = simpledialog.askstring("API Key Setup", msg, show="*", parent=self.root)
-        if key and key.strip():
+        tk.Label(win, text=msg, bg=COLORS["app"], fg=COLORS["text"], justify=tk.LEFT, wraplength=420, font=("Segoe UI", 10)).pack(padx=18, pady=(16, 10), anchor="w")
+
+        row = tk.Frame(win, bg=COLORS["app"])
+        row.pack(fill=tk.X, padx=18)
+
+        entry = tk.Entry(row, bg=COLORS["input"], fg=COLORS["text"], insertbackground=COLORS["text"], relief=tk.FLAT, font=("Segoe UI", 10), show="*")
+        entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=6, padx=(0, 8))
+        entry.focus_set()
+
+        def paste_clip(_event=None):
             try:
-                self.client.set_groq_key(key.strip())
+                clip = win.clipboard_get().strip()
+                entry.delete(0, tk.END)
+                entry.insert(0, clip)
+            except tk.TclError:
+                pass
+            return "break"
+
+        entry.bind("<Control-v>", paste_clip)
+        entry.bind("<Control-V>", paste_clip)
+
+        tk.Button(row, text="Paste", bg=COLORS["panel_hover"], fg=COLORS["text"], relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=paste_clip).pack(side=tk.RIGHT)
+
+        def save_key():
+            key = entry.get().strip()
+            if not key:
+                return
+            try:
+                self.client.set_groq_key(key)
                 self._refresh_models()
+                win.destroy()
                 messagebox.showinfo("Saved", "API key saved securely in Windows Credential Manager.")
             except Exception as exc:
                 messagebox.showerror("Error", str(exc))
+
+        btn_row = tk.Frame(win, bg=COLORS["app"])
+        btn_row.pack(fill=tk.X, padx=18, pady=(16, 12))
+        tk.Button(btn_row, text="Save Key", bg=COLORS["accent"], fg="#FFFFFF", relief=tk.FLAT, padx=14, pady=6, font=("Segoe UI", 10, "bold"), cursor="hand2", command=save_key).pack(side=tk.RIGHT)
+        tk.Button(btn_row, text="Cancel", bg=COLORS["panel"], fg=COLORS["muted"], relief=tk.FLAT, padx=12, pady=6, cursor="hand2", command=win.destroy).pack(side=tk.RIGHT, padx=(0, 8))
 
     def _open_plugins_dialog(self):
         win = tk.Toplevel(self.root)
