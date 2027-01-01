@@ -53,7 +53,7 @@ class MultiProviderClient:
             try:
                 response = requests.get(
                     "https://generativelanguage.googleapis.com/v1beta/models",
-                    params={"key": api_key}, timeout=25,
+                    headers={"x-goog-api-key": api_key}, timeout=25,
                 )
                 response.raise_for_status()
                 for item in response.json().get("models", []):
@@ -104,7 +104,7 @@ class MultiProviderClient:
         )
         try:
             response = requests.post(
-                url, params={"key": api_key}, json=payload, timeout=180,
+                url, headers={"x-goog-api-key": api_key}, json=payload, timeout=180,
             )
             response.raise_for_status()
             data = response.json()
