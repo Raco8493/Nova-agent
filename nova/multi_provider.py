@@ -265,9 +265,36 @@ def install_provider_controls(app):
                 else:
                     set_status(f"Could not clear key: {exc}", "#EF4444")
 
+        def paste_clip(_event=None):
+            try:
+                clip = app.root.clipboard_get().strip()
+                field.delete(0, "end")
+                field.insert(0, clip)
+            except Exception:
+                pass
+            return "break"
+
+        import tkinter as _tk
+        _tk.Button(
+            save_button.master,
+            text="Paste",
+            bg="#262626",
+            fg="#E5E7EB",
+            activebackground="#303030",
+            relief=_tk.FLAT,
+            bd=0,
+            padx=10,
+            pady=5,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+            command=paste_clip,
+        ).pack(side=_tk.LEFT, padx=(6, 0))
+
         save_button.configure(command=save)
         clear_button.configure(command=clear)
         field.bind("<Return>", save)
+        field.bind("<Control-v>", paste_clip)
+        field.bind("<Control-V>", paste_clip)
         setattr(app, "_provider_" + key_name.replace("-", "_"), {
             "field": field, "status": status, "dot": dot,
         })
