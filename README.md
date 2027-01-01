@@ -32,7 +32,7 @@ Open **Computer Use** in the sidebar, describe a desktop task, and choose an ima
 Computer Use is deliberately limited: no terminal or shell, no arbitrary commands, no administrator prompts, no hidden/background control, and no automated password, payment, banking, recovery-code, security-setting, or account-deletion workflows. Do not use it on pages containing passwords or financial details. Screen images are sent to the selected model for analysis.
 
 ## Connect GitHub
-1. Create a GitHub OAuth App in your GitHub developer settings.
+1. Create a GitHub OAuth App in your GitHub developer settings. NEXORA must have its own OAuth Client ID; ChatGPT's GitHub connection is isolated and its access token cannot be copied into another app.
 2. Enable **Device Flow** for the OAuth App.
 3. Copy its Client ID into NEXORA → Integrations → GitHub.
 4. Set a target repository using `owner/repository`.
