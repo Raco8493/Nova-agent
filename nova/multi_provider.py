@@ -1,6 +1,7 @@
-"""Local Ollama plus OpenAI-compatible cloud providers for NOVA."""
+"""Local Ollama plus Google AI Studio Gemini support for NOVA."""
 import json
 from pathlib import Path
+
 import requests
 
 try:
@@ -10,6 +11,7 @@ except ImportError:
 
 SETTINGS_PATH = Path.home() / ".nova" / "providers.json"
 SERVICE = "NOVA-Agent"
+GEMINI_KEY_NAME = "google-ai-studio"
 
 
 class ProviderError(RuntimeError):
@@ -30,54 +32,89 @@ def save_settings(data):
 
 
 class MultiProviderClient:
-    """Drop-in chat client. Cloud model IDs use cloud:<provider>:<model>."""
+    """Drop-in chat client for Ollama and Google AI Studio Gemini models."""
+
     def __init__(self):
         from nova.ollama_client import OllamaClient
         self.local = OllamaClient()
+
+    def _gemini_key(self):
+        if keyring is None:
+            raise ProviderError("The keyring package is unavailable. Reinstall NOVA.")
+        return keyring.get_password(SERVICE, GEMINI_KEY_NAME)
 
     def list_models(self):
         try:
             models = self.local.list_models()
         except Exception:
             models = []
-        cfg = load_settings()
-        for name, item in cfg.items():
-            model = str(item.get("model", "")).strip()
-            if item.get("base_url") and model:
-                models.append(f"cloud:{name}:{model}")
+        api_key = self._gemini_key()
+        if api_key:
+            try:
+                response = requests.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": api_key}, timeout=25,
+                )
+                response.raise_for_status()
+                for item in response.json().get("models", []):
+                    methods = item.get("supportedGenerationMethods", [])
+                    name = item.get("name", "")
+                    if "generateContent" in methods and name.startswith("models/"):
+                        models.append("gemini:" + name.removeprefix("models/"))
+            except requests.RequestException as exc:
+                detail = ""
+                if getattr(exc, "response", None) is not None:
+                    detail = f" (HTTP {exc.response.status_code})"
+                raise ProviderError(
+                    "Google AI Studio could not list models" + detail +
+                    ". Check the API key and internet connection."
+                ) from exc
         return models
 
     def chat(self, messages, model="qwen2.5-coder:1.5b", on_token=None, json_mode=False):
-        if not str(model).startswith("cloud:"):
+        if not str(model).startswith("gemini:"):
             return self.local.chat(messages, model=model, on_token=on_token, json_mode=json_mode)
-        try:
-            _, provider, cloud_model = str(model).split(":", 2)
-        except ValueError as exc:
-            raise ProviderError("Invalid cloud model selection.") from exc
-        cfg = load_settings().get(provider)
-        if not cfg:
-            raise ProviderError("Provider settings were not found. Open AI Provider Settings.")
-        if keyring is None:
-            raise ProviderError("Install the keyring package to securely store API keys.")
-        api_key = keyring.get_password(SERVICE, provider)
+        api_key = self._gemini_key()
         if not api_key:
-            raise ProviderError("No API key saved for this provider.")
-        base = str(cfg.get("base_url", "")).strip().rstrip("/")
-        if not base:
-            raise ProviderError("Provider base URL is empty.")
-        payload = {"model": cloud_model, "messages": messages, "stream": False,
-                   "temperature": 0.2}
+            raise ProviderError("Add your Google AI Studio API key using the API Key box.")
+        model_id = str(model).split(":", 1)[1]
+        contents = []
+        system_instruction = None
+        for item in messages:
+            role = item.get("role", "user")
+            body = item.get("content", "")
+            if not isinstance(body, str):
+                body = str(body)
+            if role == "system":
+                system_instruction = body
+                continue
+            gemini_role = "model" if role == "assistant" else "user"
+            if contents and contents[-1]["role"] == gemini_role:
+                contents[-1]["parts"].append({"text": body})
+            else:
+                contents.append({"role": gemini_role, "parts": [{"text": body}]})
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.2}}
+        if system_instruction:
+            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         if json_mode:
-            payload["response_format"] = {"type": "json_object"}
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model_id + ":generateContent"
+        )
         try:
             response = requests.post(
-                base + "/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=payload, timeout=180,
+                url, headers={"x-goog-api-key": api_key}, json=payload, timeout=180,
             )
             response.raise_for_status()
             data = response.json()
-            result = data["choices"][0]["message"]["content"]
+            result = "".join(
+                part.get("text", "")
+                for part in data["candidates"][0]["content"]["parts"]
+                if isinstance(part, dict)
+            )
+            if not result:
+                raise ProviderError("Gemini returned an empty response.")
             if on_token:
                 on_token(result)
             return result
@@ -85,72 +122,69 @@ class MultiProviderClient:
             detail = ""
             if getattr(exc, "response", None) is not None:
                 detail = f" (HTTP {exc.response.status_code})"
-            raise ProviderError(f"Cloud API request failed{detail}: {exc}") from exc
+            raise ProviderError(f"Google AI Studio request failed{detail}: {exc}") from exc
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise ProviderError("The provider returned an unexpected response.") from exc
+            raise ProviderError("Google AI Studio returned an unexpected response.") from exc
 
 
 def install_provider_controls(app):
-    """Add a settings entry without changing NOVA's existing chat layout."""
-    from tkinter import messagebox, simpledialog
+    """Add a compact inline Google AI Studio API-key field."""
     import tkinter as tk
 
-    button = app._button(app.sidebar, "⚙  AI Provider / API Keys", lambda: open_settings(app))
-    button.pack(fill="x", padx=14, pady=(0, 12))
+    panel = tk.Frame(app.sidebar, bg="#202024", highlightthickness=1,
+                     highlightbackground="#34343A")
+    panel.pack(fill="x", padx=14, pady=(0, 12))
+    button = tk.Button(
+        panel, text="⚿  Google AI Studio · API Key",
+        command=lambda: _toggle_key_field(app, panel, button),
+        bg="#27272A", fg="#F4F4F5", activebackground="#34343A",
+        activeforeground="#FFFFFF", relief="flat", bd=0,
+        padx=10, pady=9, cursor="hand2", font=("Segoe UI", 9),
+    )
+    button.pack(fill="x")
+    app._gemini_key_panel = panel
+    app._gemini_key_button = button
 
 
-def open_settings(app):
+def _toggle_key_field(app, panel, button):
     import tkinter as tk
-    from tkinter import messagebox, simpledialog
-    cfg = load_settings()
-    win = tk.Toplevel(app.root)
-    win.title("NOVA · AI Provider Settings")
-    win.configure(bg="#202024")
-    win.geometry("520x390")
-    win.resizable(False, False)
-    def label(text):
-        tk.Label(win, text=text, bg="#202024", fg="#F4F4F5",
-                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(10, 3))
-    def entry(value=""):
-        field = tk.Entry(win, bg="#222226", fg="#F4F4F5", insertbackground="white",
-                         relief="flat", font=("Segoe UI", 10))
-        field.pack(fill="x", padx=20, ipady=7)
-        field.insert(0, value)
-        return field
 
-    label("Provider name (e.g. openai, groq, together)")
-    name = entry("openai")
-    label("OpenAI-compatible API base URL (ending in /v1)")
-    base = entry("https://api.openai.com/v1")
-    label("Model ID (as specified by your provider)")
-    model = entry("gpt-4o-mini")
-    label("API key (stored in your operating system credential store)")
-    secret = tk.Entry(win, bg="#222226", fg="#F4F4F5", insertbackground="white",
-                      relief="flat", show="•", font=("Segoe UI", 10))
-    secret.pack(fill="x", padx=20, ipady=7)
+    if getattr(app, "_gemini_key_entry", None) is not None:
+        app._gemini_key_entry.destroy()
+        app._gemini_key_entry = None
+        return
+    field = tk.Entry(
+        panel, bg="#222226", fg="#F4F4F5", insertbackground="#FFFFFF",
+        relief="flat", show="•", font=("Segoe UI", 9),
+    )
+    field.pack(fill="x", padx=9, pady=(8, 3), ipady=7)
+    field.insert(0, "")
+    field.focus_set()
+    app._gemini_key_entry = field
 
-    def save():
-        provider = name.get().strip().lower()
-        url, model_id, key = base.get().strip().rstrip("/"), model.get().strip(), secret.get().strip()
-        if not provider or not url.startswith("https://") or not model_id:
-            messagebox.showerror("Invalid settings", "Enter a provider name, HTTPS base URL and model ID.", parent=win)
-            return
+    hint = tk.Label(
+        panel, text="Paste API key, then press Enter",
+        bg="#202024", fg="#A1A1AA", font=("Segoe UI", 7),
+    )
+    hint.pack(anchor="w", padx=9, pady=(0, 7))
+    app._gemini_key_hint = hint
+
+    def submit(_event=None):
+        key = field.get().strip()
         if not key:
-            messagebox.showerror("Missing API key", "Enter an API key to save this provider.", parent=win)
-            return
+            hint.configure(text="Paste your API key first.", fg="#EF4444")
+            return "break"
+        if keyring is None:
+            hint.configure(text="Secure key storage is unavailable.", fg="#EF4444")
+            return "break"
         try:
-            import keyring
-            keyring.set_password(SERVICE, provider, key)
+            keyring.set_password(SERVICE, GEMINI_KEY_NAME, key)
         except Exception as exc:
-            messagebox.showerror("Secure storage unavailable", f"Could not store the key securely: {exc}", parent=win)
-            return
-        cfg[provider] = {"base_url": url, "model": model_id}
-        save_settings(cfg)
+            hint.configure(text=f"Could not save key: {exc}", fg="#EF4444")
+            return "break"
+        hint.configure(text="Key saved. Loading Gemini models…", fg="#22C55E")
+        field.configure(state="disabled")
         app._refresh_models()
-        messagebox.showinfo("Saved", "Provider settings saved. Select the cloud model in the model list.", parent=win)
-        win.destroy()
+        return "break"
 
-    tk.Button(win, text="Save provider", command=save, bg="#6366F1", fg="white",
-              relief="flat", padx=16, pady=9).pack(anchor="e", padx=20, pady=18)
-    tk.Label(win, text="Keys are not written to the project or settings JSON.",
-             bg="#202024", fg="#A1A1AA", font=("Segoe UI", 8)).pack(anchor="w", padx=20)
+    field.bind("<Return>", submit)
