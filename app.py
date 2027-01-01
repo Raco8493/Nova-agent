@@ -10,6 +10,7 @@ from nova.ollama_client import OllamaError
 from nova.multi_provider import MultiProviderClient, ProviderError, install_provider_controls
 from nova.workspace import Workspace
 from nova.agent import run_task, AgentError
+from nova.integrations import IntegrationManager, IntegrationError
 
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 COLORS = {
@@ -30,6 +31,7 @@ class NovaApp:
         self.root.minsize(820, 580)
         self.root.configure(bg=COLORS["app"])
         self.client = MultiProviderClient()
+        self.integrations = IntegrationManager()
         self.model = tk.StringVar(value=DEFAULT_MODEL)
         self.attachments = []
         self.settings_path = Path.home() / ".nexora" / "settings.json"
@@ -534,22 +536,266 @@ class NovaApp:
             win.destroy()
         self._button(win, "Save settings", save, primary=True).pack(anchor="e", padx=22, pady=18)
 
+    def _integration_card(self, parent, title, subtitle):
+        card = tk.Frame(parent, bg=COLORS["panel"], highlightthickness=1,
+                        highlightbackground=COLORS["border"])
+        card.pack(fill="x", padx=18, pady=7)
+        tk.Label(card, text=title, bg=COLORS["panel"], fg=COLORS["text"],
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=14, pady=(11, 2))
+        tk.Label(card, text=subtitle, bg=COLORS["panel"], fg=COLORS["muted"],
+                 font=("Segoe UI", 8), wraplength=570, justify="left").pack(
+                     anchor="w", padx=14, pady=(0, 9))
+        return card
+
+    def _run_integration_task(self, label, work, on_success=None):
+        self.status.configure(text=label + "…")
+        def task():
+            try:
+                result = work()
+                error = None
+            except Exception as exc:
+                result, error = None, str(exc)
+            def finish():
+                self.status.configure(text="Ready")
+                if error:
+                    messagebox.showerror(label, error, parent=self.root)
+                else:
+                    if on_success:
+                        on_success(result)
+                    else:
+                        self._append("Integrations", str(result), "system")
+            self.root.after(0, finish)
+        threading.Thread(target=task, daemon=True).start()
+
     def _open_integrations(self):
-        import webbrowser
         win = tk.Toplevel(self.root)
-        win.title("NEXORA Integrations")
+        win.title("NEXORA · Integrations")
         win.configure(bg=COLORS["app"])
-        win.geometry("460x340")
-        tk.Label(win, text="Integrations", bg=COLORS["app"], fg=COLORS["text"],
-                 font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=22, pady=18)
-        tk.Label(win, text="Open official service pages. Account/API authorization is not configured yet.",
-                 bg=COLORS["app"], fg=COLORS["muted"], wraplength=410).pack(anchor="w", padx=22, pady=(0, 12))
-        for label, url in [("GitHub", "https://github.com/login"), ("Gmail", "https://mail.google.com/"),
-                           ("Blender", "https://www.blender.org/"), ("Roblox Studio", "https://create.roblox.com/")]:
-            row = tk.Frame(win, bg=COLORS["panel"])
-            row.pack(fill="x", padx=22, pady=4)
-            tk.Label(row, text=label, bg=COLORS["panel"], fg=COLORS["text"]).pack(side="left", padx=12, pady=9)
-            self._button(row, "Open", lambda u=url: webbrowser.open(u)).pack(side="right", padx=8, pady=5)
+        win.geometry("700x760")
+        win.minsize(600, 620)
+
+        canvas = tk.Canvas(win, bg=COLORS["app"], highlightthickness=0)
+        scroll = ttk.Scrollbar(win, orient="vertical", command=canvas.yview)
+        canvas.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll.pack(side="right", fill="y", pady=8)
+        canvas.configure(yscrollcommand=scroll.set)
+        body = tk.Frame(canvas, bg=COLORS["app"])
+        body_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(body_id, width=e.width))
+
+        tk.Label(body, text="Integrations", bg=COLORS["app"], fg=COLORS["text"],
+                 font=("Segoe UI", 21, "bold")).pack(anchor="w", padx=22, pady=(18, 3))
+        tk.Label(body, text="Connect your accounts and desktop tools. Credentials stay on this PC.",
+                 bg=COLORS["app"], fg=COLORS["muted"], font=("Segoe UI", 9),
+                 wraplength=620).pack(anchor="w", padx=22, pady=(0, 12))
+
+        github = self._integration_card(
+            body, "GitHub", "Connect with a GitHub OAuth App. Device Flow must be enabled in that app's settings."
+        )
+        github_id = tk.StringVar(value=self.integrations.get_setting("github_client_id", ""))
+        github_repo = tk.StringVar(value=self.integrations.get_setting("github_target_repo", ""))
+        tk.Label(github, text="OAuth App Client ID", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
+        tk.Entry(github, textvariable=github_id, bg=COLORS["input"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 8), ipady=7)
+        tk.Label(github, text="Default repository (owner/name)", bg=COLORS["panel"], fg=COLORS["muted"]).pack(anchor="w", padx=14)
+        tk.Entry(github, textvariable=github_repo, bg=COLORS["input"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief="flat").pack(fill="x", padx=14, pady=(4, 9), ipady=7)
+        github_actions = tk.Frame(github, bg=COLORS["panel"])
+        github_actions.pack(fill="x", padx=14, pady=(0, 12))
+        def connect_github():
+            client_id = github_id.get().strip()
+            self.integrations.set_setting("github_client_id", client_id)
+            self.integrations.set_setting("github_target_repo", github_repo.get().strip())
+            def begin():
+                flow = self.integrations.begin_github_device_flow(client_id)
+                def show_code():
+                    import webbrowser
+                    code_win = tk.Toplevel(win)
+                    code_win.title("Authorize GitHub")
+                    code_win.configure(bg=COLORS["app"])
+                    code_win.transient(win)
+                    tk.Label(code_win, text="Enter this code on GitHub",
+                             bg=COLORS["app"], fg=COLORS["text"],
+                             font=("Segoe UI", 12, "bold")).pack(padx=22, pady=(18, 6))
+                    code_label = tk.Label(code_win, text=flow["user_code"],
+                                          bg=COLORS["panel"], fg=COLORS["text"],
+                                          font=("Consolas", 24, "bold"), padx=18, pady=12)
+                    code_label.pack(padx=22, pady=8)
+                    self._button(code_win, "Copy code", lambda: (self.root.clipboard_clear(),
+                        self.root.clipboard_append(flow["user_code"])), primary=True).pack(pady=5)
+                    self._button(code_win, "Open GitHub authorization",
+                        lambda: webbrowser.open(flow.get("verification_uri", "https://github.com/login/device"))).pack(pady=5)
+                    tk.Label(code_win, text="Keep this code private. NEXORA will finish connecting after you approve it.",
+                             bg=COLORS["app"], fg=COLORS["muted"], wraplength=360).pack(padx=22, pady=10)
+                    code_win.update_idletasks()
+                    self._run_integration_task(
+                        "Waiting for GitHub authorization",
+                        lambda: self.integrations.complete_github_device_flow(flow),
+                        lambda user: (code_win.destroy(),
+                            messagebox.showinfo("GitHub connected",
+                                "Connected as " + user.get("login", "GitHub user") + ".",
+                                parent=win))
+                    )
+                self.root.after(0, show_code)
+            self._run_integration_task("Starting GitHub sign-in", begin)
+        self._button(github_actions, "Connect GitHub", connect_github, primary=True).pack(side="left")
+        def disconnect_github():
+            if messagebox.askyesno("Disconnect GitHub", "Remove the saved GitHub session from this PC?", parent=win):
+                self.integrations.disconnect_github()
+                messagebox.showinfo("GitHub", "GitHub session removed.", parent=win)
+        self._button(github_actions, "Disconnect", disconnect_github).pack(side="left", padx=8)
+        self._button(github_actions, "Push selected file", self._push_selected_to_github).pack(side="left", padx=8)
+
+        gmail = self._integration_card(
+            body, "Gmail", "Uses Google's official desktop OAuth flow. Create an OAuth Desktop app in Google Cloud and enable the Gmail API."
+        )
+        gmail_actions = tk.Frame(gmail, bg=COLORS["panel"])
+        gmail_actions.pack(fill="x", padx=14, pady=(0, 12))
+        def connect_gmail():
+            path = filedialog.askopenfilename(
+                parent=win, title="Choose Google OAuth Desktop credentials",
+                filetypes=[("OAuth credentials", "*.json"), ("All files", "*.*")]
+            )
+            if not path:
+                return
+            self._run_integration_task(
+                "Connecting Gmail",
+                lambda: self.integrations.connect_gmail(path),
+                lambda _result: messagebox.showinfo("Gmail connected",
+                    "Gmail is connected. NEXORA will ask before sending each message.", parent=win)
+            )
+        self._button(gmail_actions, "Connect Gmail", connect_gmail, primary=True).pack(side="left")
+        def disconnect_gmail():
+            if messagebox.askyesno("Disconnect Gmail", "Remove saved Gmail credentials from this PC?", parent=win):
+                self.integrations.disconnect_gmail()
+                messagebox.showinfo("Gmail", "Gmail session removed.", parent=win)
+        self._button(gmail_actions, "Disconnect", disconnect_gmail).pack(side="left", padx=8)
+        self._button(gmail_actions, "Compose email", self._compose_email).pack(side="left", padx=8)
+
+        desktop = self._integration_card(
+            body, "Blender & Roblox Studio", "Detect installed desktop apps, choose a custom executable, and open a project file."
+        )
+        for app_name, label, extensions in (
+            ("blender", "Blender", "*.blend"),
+            ("roblox_studio", "Roblox Studio", "*.rbxl *.rbxlx"),
+        ):
+            row = tk.Frame(desktop, bg=COLORS["panel"])
+            row.pack(fill="x", padx=14, pady=5)
+            path = self.integrations.app_path(app_name)
+            status = "Detected: " + path if path else "Not detected · locate the app"
+            tk.Label(row, text=label, bg=COLORS["panel"], fg=COLORS["text"],
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(row, text=status, bg=COLORS["panel"], fg=COLORS["muted"],
+                     font=("Segoe UI", 7), wraplength=570).pack(anchor="w", pady=(2, 5))
+            controls = tk.Frame(row, bg=COLORS["panel"])
+            controls.pack(anchor="w", pady=(0, 5))
+            def locate(name=app_name):
+                path = filedialog.askopenfilename(
+                    parent=win, title="Locate " + name.replace("_", " ").title(),
+                    filetypes=[("Windows application", "*.exe")]
+                )
+                if path:
+                    try:
+                        self.integrations.set_app_path(name, path)
+                        messagebox.showinfo("Application saved", path, parent=win)
+                        win.destroy()
+                        self._open_integrations()
+                    except IntegrationError as exc:
+                        messagebox.showerror("Application", str(exc), parent=win)
+            def launch(name=app_name):
+                try:
+                    executable = self.integrations.launch_app(name)
+                    self._append("Desktop app", "Opened " + executable, "system")
+                except IntegrationError as exc:
+                    messagebox.showerror("Desktop app", str(exc), parent=win)
+            def open_project(name=app_name, exts=extensions):
+                patterns = [("Project files", exts), ("All files", "*.*")]
+                path = filedialog.askopenfilename(parent=win, title="Open " + name + " project",
+                                                  filetypes=patterns)
+                if not path:
+                    return
+                try:
+                    executable = self.integrations.launch_app(name, path)
+                    self._append("Desktop app", "Opened project in " + executable, "system")
+                except IntegrationError as exc:
+                    messagebox.showerror("Desktop app", str(exc), parent=win)
+            self._button(controls, "Locate", lambda n=app_name: locate(n)).pack(side="left")
+            self._button(controls, "Launch", lambda n=app_name: launch(n)).pack(side="left", padx=6)
+            self._button(controls, "Open project", lambda n=app_name, e=extensions: open_project(n, e)).pack(side="left")
+
+        tk.Label(body, text="Setup notes: GitHub needs an OAuth App Client ID with Device Flow enabled. Gmail needs a Google Cloud OAuth Desktop client and the Gmail API enabled. No passwords or API keys should be pasted into chat.",
+                 bg=COLORS["app"], fg=COLORS["muted"], wraplength=620,
+                 justify="left", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=14)
+
+    def _push_selected_to_github(self):
+        selection = self.files_list.curselection()
+        if not selection:
+            messagebox.showinfo("GitHub", "Select a workspace file first.", parent=self.root)
+            return
+        relative_path = self.files_list.get(selection[0]).strip()
+        try:
+            content = self.workspace.read_text(relative_path, max_chars=100000)
+        except Exception as exc:
+            messagebox.showerror("GitHub", str(exc), parent=self.root)
+            return
+        repo = self.integrations.get_setting("github_target_repo", "")
+        if not repo:
+            messagebox.showinfo("GitHub", "Set owner/repository in Integrations first.", parent=self.root)
+            return
+        if not messagebox.askyesno(
+            "Confirm GitHub upload",
+            f"Upload this file to {repo}?\n\n{relative_path}\n\nThis will create a commit on the repository's default branch.",
+            parent=self.root
+        ):
+            return
+        self._run_integration_task(
+            "Uploading file to GitHub",
+            lambda: self.integrations.push_github_file(relative_path, content),
+            lambda result: messagebox.showinfo(
+                "GitHub upload complete",
+                f"Uploaded {result['path']} to {result['repo']} ({result['branch']}).\n\n{result['commit']}",
+                parent=self.root
+            )
+        )
+
+    def _compose_email(self):
+        win = tk.Toplevel(self.root)
+        win.title("Compose email · Gmail")
+        win.configure(bg=COLORS["app"])
+        win.geometry("540x480")
+        tk.Label(win, text="New email", bg=COLORS["app"], fg=COLORS["text"],
+                 font=("Segoe UI", 17, "bold")).pack(anchor="w", padx=20, pady=(18, 12))
+        fields = tk.Frame(win, bg=COLORS["app"])
+        fields.pack(fill="x", padx=20)
+        tk.Label(fields, text="To", bg=COLORS["app"], fg=COLORS["muted"]).pack(anchor="w")
+        to_entry = tk.Entry(fields, bg=COLORS["input"], fg=COLORS["text"],
+                            insertbackground=COLORS["text"], relief="flat")
+        to_entry.pack(fill="x", pady=(3, 9), ipady=7)
+        tk.Label(fields, text="Subject", bg=COLORS["app"], fg=COLORS["muted"]).pack(anchor="w")
+        subject_entry = tk.Entry(fields, bg=COLORS["input"], fg=COLORS["text"],
+                                 insertbackground=COLORS["text"], relief="flat")
+        subject_entry.pack(fill="x", pady=(3, 9), ipady=7)
+        tk.Label(fields, text="Message", bg=COLORS["app"], fg=COLORS["muted"]).pack(anchor="w")
+        body = tk.Text(fields, height=10, bg=COLORS["input"], fg=COLORS["text"],
+                       insertbackground=COLORS["text"], relief="flat", wrap="word")
+        body.pack(fill="both", expand=True, pady=(3, 10))
+        def send():
+            recipient, subject, message = to_entry.get().strip(), subject_entry.get().strip(), body.get("1.0", "end-1c")
+            if not messagebox.askyesno(
+                "Confirm email",
+                f"Send this email using your connected Gmail account?\n\nTo: {recipient}\nSubject: {subject}\n\nPlease check the recipient and message before continuing.",
+                parent=win
+            ):
+                return
+            self._run_integration_task(
+                "Sending Gmail message",
+                lambda: self.integrations.send_email(recipient, subject, message),
+                lambda result: (win.destroy(), messagebox.showinfo(
+                    "Email sent", "Gmail accepted the message for sending.", parent=self.root))
+            )
+        self._button(win, "Send email", send, primary=True).pack(anchor="e", padx=20, pady=12)
+
 
     def _approve_app(self, app_name, executable):
         event = threading.Event()
