@@ -41,10 +41,18 @@ def _parse_response(raw):
     return data
 
 
-def run_task(client, workspace, model, user_request, approve_write, status=None, max_rounds=5):
+def run_task(client, workspace, model, user_request, approve_write, status=None, max_rounds=5, images=None):
+    user_content = user_request
+    if images:
+        user_content = [{"type": "text", "text": user_request}]
+        for image in images[:4]:
+            user_content.append({
+                "type": "image_url",
+                "image_url": {"url": "data:" + image["mime"] + ";base64," + image["data"]},
+            })
     messages = [
         {"role": "system", "content": AGENT_PROTOCOL},
-        {"role": "user", "content": user_request},
+        {"role": "user", "content": user_content},
     ]
     last_message = "Task finished."
     for round_number in range(max_rounds):
